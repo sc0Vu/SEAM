@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from seam_merge.engine.errors import RateLimited
 from seam_merge.engine.git import GitRepo, Identity
 from seam_merge.engine.states import State
 from seam_merge.engine.task import Task, TaskSpec
@@ -18,6 +19,7 @@ from seam_merge.workers.claude_code import (
     ClaudeCodeWorker,
     co_authors_from_result,
     parse_result_json,
+    rate_limit_from_result,
     usage_from_result,
 )
 from tests.gitfixture import make_repo
@@ -200,3 +202,44 @@ def test_proposals_are_bounded(worktree):
 def test_prompt_explains_how_to_set_separate_work_aside():
     prompt = ClaudeCodeWorker("w1", "backend", FakeClaudeSandbox()).prompt(task())
     assert PROPOSALS_FILE in prompt and "xfail(strict=True" in prompt
+
+# Observed from Claude Code 2.1 against a fake upstream answering 429 (trimmed).
+RATE_LIMIT = {"type": "result", "is_error": True, "subtype": "success",
+              "api_error_status": 429, "api_error_type": "rate_limit_error",
+              "terminal_reason": "api_error", "total_cost_usd": 0,
+              "result": "API Error: Request rejected (429) \u00b7 Number of request tokens has "
+                        "exceeded your per-minute rate limit"}
+SPEND_CAP = {**RATE_LIMIT, "result": "API Error: Request rejected (429) \u00b7 You have reached "
+             "your API usage limits: your organization has crossed its monthly API usage "
+             "threshold. You will regain access on 2026-12-01 at 00:00 UTC."}
+
+
+@pytest.mark.parametrize("data, stop", [
+    (RATE_LIMIT, False),
+    ({**RATE_LIMIT, "api_error_status": 529, "api_error_type": "overloaded_error"}, False),
+    (SPEND_CAP, True),
+    ({**RATE_LIMIT, "result": "API Error: 429 refused by SEAM credential proxy: token cap "
+      "500000 reached"}, True),
+    ({**RATE_LIMIT, "api_error_status": 400, "api_error_type": "invalid_request_error",
+      "result": "API Error: 400 You have reached your specified API usage limits."}, True),
+])
+def test_capacity_refusals_are_rate_limited_and_hard_limits_stop(data, stop):
+    e = rate_limit_from_result(data, 0.1)
+    assert isinstance(e, RateLimited) and e.stop is stop and e.cost_usd == 0.1
+
+
+@pytest.mark.parametrize("data", [
+    {"is_error": False, "result": "done"},
+    {**RATE_LIMIT, "api_error_status": 400, "api_error_type": "invalid_request_error",
+     "result": "API Error: 400 prompt is too long"},
+    {"is_error": True, "result": "Reached max budget"},  # SEAM's own per-run cap
+])
+def test_other_failures_are_not_rate_limits(data):
+    assert rate_limit_from_result(data) is None
+
+
+def test_a_rate_limited_worker_run_raises_rate_limited_not_worker_failed(worktree):
+    sb = FakeClaudeSandbox(line=json.dumps(RATE_LIMIT), exit_code=1)
+    with pytest.raises(RateLimited) as e:
+        ClaudeCodeWorker("w1", "backend", sb).run(task(), worktree)
+    assert not isinstance(e.value, WorkerFailed) and "429" in str(e.value)

@@ -11,6 +11,7 @@ import json
 import shlex
 from pathlib import Path
 
+from seam_merge.engine.errors import RateLimited
 from seam_merge.engine.git import GitRepo, Identity
 from seam_merge.engine.task import Task
 from seam_merge.engine.usage import Usage
@@ -88,6 +89,35 @@ def parse_result_json(output: str) -> dict:
         if isinstance(data, dict) and data.get("type") == "result":
             return data
     raise ValueError("no Claude Code result object in output")
+
+
+# What Claude Code reports when the model API refused a run for capacity, after
+# its own retries (~11 tries over ~3 minutes; observed with a fake 429 upstream):
+# `"api_error_status": 429, "api_error_type": "rate_limit_error"` and the API's
+# message in `result`. 529 / overloaded_error is the API being overloaded.
+_CAPACITY_STATUS = {429, 529}
+_CAPACITY_TYPES = {"rate_limit_error", "overloaded_error"}
+# Limits nothing clears within a run. Claude Code drops the API's `error_code`, so
+# these are matched in the message: the organization's spend cap ("You have reached
+# your API usage limits"), a spend limit the user set ("... your specified API usage
+# limits", a 400), and the SEAM credential proxy's token cap.
+_HARD_LIMITS = ("api usage limits", "seam credential proxy: token cap")
+
+
+def rate_limit_from_result(data: dict, cost_usd: float = 0.0,
+                           usage: Usage | None = None) -> RateLimited | None:
+    """`RateLimited` if a failed Claude Code run was refused by the model API for
+    capacity or by a spending limit (doc §3, rate-limited runs), else None. Shared by
+    the worker, the reviewer, and anything else that runs Claude Code headless."""
+    if not data.get("is_error"):
+        return None
+    status, kind = data.get("api_error_status"), data.get("api_error_type")
+    text = str(data.get("result") or "")
+    hard = any(m in text.lower() for m in _HARD_LIMITS)
+    if status in _CAPACITY_STATUS or kind in _CAPACITY_TYPES or (hard and status == 400):
+        return RateLimited(f"model API {status} {kind}: {text[:300]}", stop=hard,
+                           cost_usd=cost_usd, usage=usage)
+    return None
 
 
 def usage_from_result(data: dict) -> Usage:
@@ -189,6 +219,9 @@ class ClaudeCodeWorker:
             raise WorkerFailed(f"{e}; exit {result.exit_code}: {result.output[-1000:]}") from e
         cost = float(data.get("total_cost_usd") or 0.0)
         usage = usage_from_result(data)
+        limited = rate_limit_from_result(data, cost, usage)
+        if limited:
+            raise limited
         if data.get("is_error") or not result.ok:
             raise WorkerFailed(f"claude run failed: {data.get('result')!r}", cost, usage)
 

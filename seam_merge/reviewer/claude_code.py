@@ -23,7 +23,11 @@ from collections.abc import Callable
 
 from seam_merge.engine.errors import SeamError
 from seam_merge.reviewer.base import Probe, ReviewRequest, Verdict
-from seam_merge.workers.claude_code import parse_result_json, usage_from_result
+from seam_merge.workers.claude_code import (
+    parse_result_json,
+    rate_limit_from_result,
+    usage_from_result,
+)
 
 _MAX_DIFF = 200_000
 
@@ -224,6 +228,9 @@ class ClaudeCodeReviewer:
             raise ReviewFailed(f"{e}; exit {proc.returncode}: {proc.stderr[-500:]}") from e
         cost = float(data.get("total_cost_usd") or 0.0)
         verdict = data.get("structured_output")
+        limited = rate_limit_from_result(data, cost, usage_from_result(data))
+        if limited:
+            raise limited
         if data.get("is_error") or not isinstance(verdict, dict) or "approve" not in verdict:
             raise ReviewFailed(f"no verdict from reviewer: {data.get('result')!r}")
         return Verdict(bool(verdict["approve"]), str(verdict.get("notes", "")), cost,

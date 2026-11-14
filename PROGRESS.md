@@ -82,6 +82,9 @@ Last updated: 2026-11-13. State: released **seam-merge 0.2.3** on PyPI (tag v0.2
   an empty repo: not yet tried where the goal forces a base task to change.
 - `seam plan --base` after a run: merged tasks left out (matched by `plan_key`),
   escalated ones kept and flagged, a running goal refused. Unit-tested; no real run.
+- Rate-limited runs (429/529) back off instead of counting attempts; hard limits stop
+  dispatch. Detection checked against real Claude Code output from a fake 429
+  upstream; not yet seen in a real rate-limited run.
 
 ### Project
 - README, AGPL-3.0-only license, GitHub Pages site (`site/`, deploys on push),

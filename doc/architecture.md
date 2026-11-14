@@ -229,9 +229,13 @@ Before this, such a rejection went back to the worker, whose next runs could onl
 served: invariant 11 bounds the task's own failures, so a run the provider refused
 must not spend them. Before, a worker or review run that died on a 429 counted as a
 `fail`; three escalated a sound task, and the credential proxy's own token cap (a 429)
-would have escalated every task in flight. A runtime adapter that can tell (§12 for
-Claude Code: `api_error_status` 429/529, `api_error_type`) raises `RateLimited`
-instead, and the orchestrator applies `rate_limited`, which counts nothing, records
+would have escalated every task in flight. A runtime adapter that can tell raises
+`RateLimited` instead. For Claude Code (`rate_limit_from_result` in
+`seam_merge/workers/claude_code.py`, used by worker and reviewer) that is a failed
+result with `api_error_status` 429/529 or `api_error_type` `rate_limit_error` /
+`overloaded_error`, as observed against a fake 429 upstream; a hard limit is told
+apart by its message ("API usage limits", the proxy's "token cap"), since Claude Code
+drops the API's `error_code`. Then and the orchestrator applies `rate_limited`, which counts nothing, records
 run outcome `rate_limited` (cost still charged), and pauses every new agent run with
 exponential backoff (60 s doubling to 15 min; Claude Code has already retried for
 about 3 minutes by then). Merges continue during a pause; they make no model calls.

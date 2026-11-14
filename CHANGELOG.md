@@ -12,6 +12,12 @@
   and the planner is told not to plan them again; escalated ones are kept and
   flagged; a goal still running is refused. Tasks now record their plan key
   (`plan_key`; older state dirs gain the column, but their tasks have no key).
+- **Rate limits no longer escalate tasks.** A worker or review run the model API
+  refused (429/529) used to count as a failed attempt, so a busy API could send
+  sound tasks to `needs_human`, and hitting `--token-cap` escalated every task in
+  flight. Such runs now count nothing: new runs pause with backoff (60 s doubling to
+  15 min) and resume. The spend cap, a spend limit you set, the proxy token cap, or
+  6 rate-limited runs in a row stop dispatch instead; `seam run` resumes later.
 - **MCP `draft_plan` takes `base`**: the name of a saved plan to revise (names only,
   so a client cannot point the planner at a path outside the plans dir).
 

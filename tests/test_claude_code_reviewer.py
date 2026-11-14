@@ -134,3 +134,13 @@ def test_proposals_are_shown_as_untrusted_and_judged_as_deferrals():
     prompt = ClaudeCodeReviewer().prompt(replace(req, task=task))
     assert "<proposals>\n1. _DeferredLine.__str__ returns None\n\n2. second\n</proposals>" in prompt
     assert "Accept a deferral only if" in SYSTEM_PROMPT
+
+
+def test_a_rate_limited_review_raises_rate_limited():
+    from seam_merge.engine.errors import RateLimited
+    from tests.test_claude_code_worker import RATE_LIMIT, SPEND_CAP
+
+    for data, stop in ((RATE_LIMIT, False), (SPEND_CAP, True)):
+        with pytest.raises(RateLimited) as e:
+            ClaudeCodeReviewer(runner=FakeRunner(json.dumps(data), 1)).review(request())
+        assert e.value.stop is stop
