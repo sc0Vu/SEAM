@@ -128,3 +128,11 @@ def test_escalate_only_from_review_and_rereview_only_from_needs_human(state):
         next_state(state, Event.ESCALATE, 0)
     with pytest.raises(IllegalTransition):
         next_state(state, Event.REREVIEW, 0)
+
+
+def test_rate_limited_returns_the_run_without_counting_an_attempt():
+    from seam_merge.engine.states import Event, State, next_state
+    assert next_state(State.IN_PROGRESS, Event.RATE_LIMITED, 2) == (State.IN_PROGRESS, 2)
+    assert next_state(State.IN_REVIEW, Event.RATE_LIMITED, 2) == (State.SUBMITTED, 2)
+    with pytest.raises(IllegalTransition):
+        next_state(State.MERGING, Event.RATE_LIMITED, 0)

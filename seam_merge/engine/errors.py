@@ -5,6 +5,24 @@ class SeamError(Exception):
     """Base class for all SEAM errors."""
 
 
+class RateLimited(SeamError):
+    """An agent run was refused by the model API for capacity (a rate, ramp or
+    overload limit), or by a spending ceiling, not because of the task.
+
+    Runtime adapters raise it instead of their usual failure, so the orchestrator
+    retries the run later without counting it against the task (invariant 11 bounds
+    the task's own failures, not the provider's). `stop`: retrying in this run cannot
+    succeed (the organization's spend cap, a user-set spend limit, or the credential
+    proxy's token cap), so dispatch stops. Carries what the run still cost."""
+
+    def __init__(self, message: str, stop: bool = False, cost_usd: float = 0.0,
+                 usage: object = None) -> None:
+        super().__init__(message)
+        self.stop = stop
+        self.cost_usd = cost_usd
+        self.usage = usage
+
+
 class IllegalTransition(SeamError):
     """An event was applied to a task in a state that does not accept it."""
 

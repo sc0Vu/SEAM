@@ -51,6 +51,7 @@ class Event(StrEnum):
     CANCEL = "cancel"
     ESCALATE = "escalate"
     REREVIEW = "rereview"
+    RATE_LIMITED = "rate_limited"
 
 
 TERMINAL: frozenset[State] = frozenset({State.MERGED, State.CANCELLED})
@@ -83,6 +84,9 @@ _TRANSITIONS: dict[tuple[State, Event], State] = {
     (State.MERGING, Event.RECOVER): State.QUEUED_FOR_MERGE,
     (State.IN_REVIEW, Event.ESCALATE): State.NEEDS_HUMAN,
     (State.NEEDS_HUMAN, Event.REREVIEW): State.SUBMITTED,
+    # A run the model API refused for capacity: back to where it can be run again.
+    (State.IN_PROGRESS, Event.RATE_LIMITED): State.IN_PROGRESS,
+    (State.IN_REVIEW, Event.RATE_LIMITED): State.SUBMITTED,
 }
 
 
@@ -111,6 +115,10 @@ def next_state(
       can fix the sandbox, so retrying would only burn runs. `rereview` (a human
       fixed the environment) sends the unchanged branch back to `submitted`, to be
       reviewed again; it counts nothing either.
+    - `rate_limited` (the model API refused the run for capacity) returns a worker
+      run to `in_progress` and a review to `submitted` without counting an attempt:
+      the provider's limit says nothing about the task. Its bound is the
+      orchestrator's, on consecutive rate-limited runs.
     - `cancel` is legal from any non-terminal state except `merging`: a merge in flight
       must finish or be recovered, never abandoned half-applied (invariant 12).
     """

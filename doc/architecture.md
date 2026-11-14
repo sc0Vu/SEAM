@@ -194,6 +194,8 @@ in_review ─changes_requested─▶ in_progress            (same branch, new ru
 in_progress ─fail(worker run crashed/empty)─▶ in_progress  (re-run; bounded)
 in_review ─fail(review run crashed)─▶ submitted            (re-review; bounded)
 in_review ─escalate(task tests could not run)─▶ needs_human (no attempt counted)
+in_progress ─rate_limited(model API refused the run)─▶ in_progress (no attempt counted)
+in_review ─rate_limited(model API refused the run)─▶ submitted    (no attempt counted)
 queued_for_merge ─take(merge engine, SINGLE SLOT)─▶ merging
 merging ─clean─▶ merged                               (→ wake lead)
 merging ─textual or semantic conflict─▶ needs_human
@@ -223,6 +225,21 @@ straight to `needs_human` without counting an attempt and without paying a revie
 Before this, such a rejection went back to the worker, whose next runs could only
 "change nothing" until the retry bound: seen on a Go project run in a Python-only image.
 
+**Rate-limited runs** (`RateLimited`, `seam_merge/engine/errors.py`). Constraint
+served: invariant 11 bounds the task's own failures, so a run the provider refused
+must not spend them. Before, a worker or review run that died on a 429 counted as a
+`fail`; three escalated a sound task, and the credential proxy's own token cap (a 429)
+would have escalated every task in flight. A runtime adapter that can tell (§12 for
+Claude Code: `api_error_status` 429/529, `api_error_type`) raises `RateLimited`
+instead, and the orchestrator applies `rate_limited`, which counts nothing, records
+run outcome `rate_limited` (cost still charged), and pauses every new agent run with
+exponential backoff (60 s doubling to 15 min; Claude Code has already retried for
+about 3 minutes by then). Merges continue during a pause; they make no model calls.
+`RateLimited(stop=True)` (the organization's spend cap, a user-set spend limit, the
+proxy's token cap: nothing clears within the run) stops dispatch at once, and so do
+6 rate-limited runs in a row, the bound that keeps a limit that never clears from
+looping. A stop leaves tasks where they are; a later `seam run` resumes them.
+
 **Human rulings** (`seam_merge/coordinator/escalation.py`; `seam resolve | rework | rereview |
 cancel`).
 These are the only way a task leaves `needs_human`.
@@ -245,7 +262,8 @@ rulings that apply to each escalated task.
 **Retry bound.** `attempts` bounds the review loop, failed worker runs (`fail`), and
 scope requests (`request_scope`: each grant buys another worker run, so a task that
 keeps widening its scope escalates rather than growing it until the budget runs out).
-All three share one per-task count. Merge failures never loop:
+All three share one per-task count; a rate-limited run counts toward none of them
+(bounded instead by the consecutive-run limit above). Merge failures never loop:
 the first textual or semantic conflict goes to `needs_human` (`merge_conflict` still
 increments `attempts`, as a record of how often the task bounced).
 

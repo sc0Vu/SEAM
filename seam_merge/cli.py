@@ -396,6 +396,7 @@ def _run_team(args, store, repo, tests, scratch, proxy, merger) -> None:
         merger=merger,
         worktree_root=args.state_dir / "worktrees",
         target=args.target,
+        notify=lambda msg: print(msg, flush=True),
     )
     print(f"running {len(workers)} worker(s) on {args.repo} (budget ${args.budget_usd:.2f}"
           + (f", ${budget.spent_usd:.2f} already spent" if budget.spent_usd else "") + ")")
@@ -403,6 +404,9 @@ def _run_team(args, store, repo, tests, scratch, proxy, merger) -> None:
     _print_tasks(report.tasks)
     print(f"\nspent ${report.spent_usd:.2f}"
           + ("  (BUDGET EXHAUSTED: dispatch stopped)" if report.budget_exhausted else ""))
+    if report.stopped:
+        print(f"STOPPED: {report.stopped}\n  Tasks keep their state; `seam run` resumes "
+              "them once the limit clears.")
     _print_usage(store)
 
 

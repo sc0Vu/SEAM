@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from seam_merge.coordinator.lead import Budget, Lead
+from seam_merge.engine.errors import RateLimited
 from seam_merge.engine.git import GitRepo, Identity
 from seam_merge.engine.merge import MergeEngine
 from seam_merge.engine.orchestrator import Orchestrator
@@ -68,7 +69,7 @@ def writes(files):
     return lambda task, wt, n: files
 
 
-def build(tmp_path, workers, reviewer=None, budget=100.0, author=None):
+def build(tmp_path, workers, reviewer=None, budget=100.0, author=None, **orch_kw):
     repo = make_repo(tmp_path, {"lib.py": LIB, "app.py": "from lib import greet\n"})
     store = TaskStore(tmp_path / "seam.sqlite")
     sandbox = ImportCheckSandbox()
@@ -76,7 +77,8 @@ def build(tmp_path, workers, reviewer=None, budget=100.0, author=None):
     lead = Lead(store, "g", Budget(budget))
     gate = ReviewGate(g, sandbox, reviewer or ScriptedReviewer(), scratch=tmp_path)
     merger = MergeEngine(store, g, sandbox, suite_cmd="pytest", scratch=tmp_path)
-    orch = Orchestrator(store, lead, g, workers, gate, merger, tmp_path / "worktrees")
+    orch = Orchestrator(store, lead, g, workers, gate, merger, tmp_path / "worktrees",
+                        **orch_kw)
     return repo, store, lead, orch
 
 
@@ -508,3 +510,88 @@ def test_a_claimed_task_keeps_the_branch_its_leftover_worktree_is_on(tmp_path):
     GitRepo(repo).add_worktree(tmp_path / "worktrees" / f"task-{t.id}", "seam/task-1", "main")
     assert orch.run().ids_in(State.MERGED) == [t.id]
     assert store.get(t.id).branch == "seam/task-1"
+
+
+class FakeClock:
+    """A clock that only moves when the orchestrator sleeps."""
+
+    def __init__(self):
+        self.now, self.sleeps = 0.0, []
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.now += s
+
+
+def limited(times, stop=False, cost=0.0):
+    """A script that is rate limited `times` times, then writes x.py."""
+    def script(task, wt, n):
+        if n <= times:
+            raise RateLimited(f"429 rate_limit_error #{n}", stop=stop, cost_usd=cost)
+        return {"x.py": ""}
+    return script
+
+
+def test_rate_limited_runs_count_no_attempt_and_back_off_then_merge(tmp_path):
+    clock, said = FakeClock(), []
+    w = ScriptedWorker("w1", {"x": limited(4, cost=0.1)})
+    _, store, lead, orch = build(tmp_path, [w], clock=clock, sleep=clock.sleep,
+                                 notify=said.append, backoff=(10, 30))
+    t = add(store, "x", ["x.py"])
+    report = orch.run()
+    final = store.get(t.id)
+    # Four refusals would have escalated a crashing task (3 attempts); this one merges.
+    assert (final.state, final.attempts) == (State.MERGED, 0)
+    assert clock.sleeps == [10, 20, 30, 30]  # doubling, capped
+    assert [r.outcome for r in store.runs() if r.role == "worker"] == (
+        ["rate_limited"] * 4 + ["diff"])
+    assert lead.budget.spent_usd == pytest.approx(0.4)  # refused runs still charged
+    assert not report.stopped and len(said) == 4 and "pausing" in said[0]
+
+
+def test_a_hard_limit_stops_dispatch_and_leaves_tasks_resumable(tmp_path):
+    clock, said = FakeClock(), []
+    w = ScriptedWorker("w1", {"x": limited(1, stop=True), "y": writes({"y.py": ""})})
+    _, store, _, orch = build(tmp_path, [w], clock=clock, sleep=clock.sleep,
+                              notify=said.append)
+    x = add(store, "x", ["x.py"])
+    y = add(store, "y", ["y.py"])
+    report = orch.run()
+    assert "429" in report.stopped and clock.sleeps == []
+    assert (store.get(x.id).state, store.get(x.id).attempts) == (State.IN_PROGRESS, 0)
+    assert store.get(y.id).state is State.OPEN  # nothing new started after the stop
+    assert len(w.runs) == 1 and said[0].startswith("stopping dispatch")
+
+
+def test_rate_limits_that_never_clear_stop_the_run_instead_of_looping(tmp_path):
+    clock = FakeClock()
+    w = ScriptedWorker("w1", {"x": limited(99)})
+    _, store, _, orch = build(tmp_path, [w], clock=clock, sleep=clock.sleep,
+                              max_rate_limited=3, backoff=(1, 1))
+    t = add(store, "x", ["x.py"])
+    report = orch.run()
+    assert len(w.runs) == 3 and "3 runs in a row" in report.stopped
+    assert store.get(t.id).attempts == 0
+
+
+def test_a_rate_limited_review_goes_back_to_submitted_without_an_attempt(tmp_path):
+    class LimitedOnce(ScriptedReviewer):
+        def review(self, request):
+            if not self.seen:
+                self.seen.append(request.task.id)
+                raise RateLimited("529 overloaded_error")
+            return super().review(request)
+
+    clock = FakeClock()
+    reviewer = LimitedOnce()
+    _, store, _, orch = build(tmp_path, [ScriptedWorker("w1", {"x": writes({"x.py": ""})})],
+                              reviewer=reviewer, clock=clock, sleep=clock.sleep,
+                              backoff=(5, 5))
+    t = add(store, "x", ["x.py"])
+    orch.run()
+    assert (store.get(t.id).state, store.get(t.id).attempts) == (State.MERGED, 0)
+    assert [r.outcome for r in store.runs() if r.role == "reviewer"][0] == "rate_limited"
+    assert clock.sleeps == [5]

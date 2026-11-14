@@ -9,11 +9,14 @@ Merges run in the loop, one at a time (invariant 4).
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from seam_merge.engine.errors import RateLimited
 from seam_merge.engine.git import GitRepo
 from seam_merge.engine.merge import MergeEngine
 from seam_merge.engine.states import Event, State
@@ -38,6 +41,7 @@ class RunReport:
     tasks: list[Task]
     spent_usd: float
     budget_exhausted: bool
+    stopped: str = ""  # why dispatch stopped early (a hard rate or spend limit), if it did
 
     def ids_in(self, state: State) -> list[int]:
         return [t.id for t in self.tasks if t.state is state]
@@ -50,6 +54,12 @@ class _Job:
     worker: Worker | None = None
 
 
+# Backoff after a rate-limited run: the runtime has already retried for minutes
+# before giving up (Claude Code: ~11 tries over ~3 min), so the limit is persistent.
+RATE_LIMIT_BACKOFF = (60.0, 900.0)  # first pause, longest pause (seconds)
+MAX_RATE_LIMITED = 6  # consecutive rate-limited runs before the run stops
+
+
 class Orchestrator:
     """Dispatches tasks to workers, reviews submissions, and merges approvals.
 
@@ -57,6 +67,12 @@ class Orchestrator:
     claims go through the store's disjoint claim (2); scope requests go to the lead
     (3); rework re-runs on the task's own worker and branch; no new agent run starts
     once the lead's budget is spent.
+
+    A run the model API refuses for capacity (`RateLimited`) is not the task's
+    failure: it counts no attempt, and dispatch pauses with exponential backoff
+    before any new run. A hard limit (spend cap, token cap), or `max_rate_limited`
+    rate-limited runs in a row, stops dispatch; the tasks keep their state, so a
+    later `run` resumes them.
     """
 
     def __init__(
@@ -69,7 +85,14 @@ class Orchestrator:
         merger: MergeEngine,
         worktree_root: Path,
         target: str = "main",
+        notify: Callable[[str], None] = lambda msg: None,
+        backoff: tuple[float, float] = RATE_LIMIT_BACKOFF,
+        max_rate_limited: int = MAX_RATE_LIMITED,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        """`notify` receives progress messages (pauses, stops); `clock` and `sleep`
+        are injectable so the backoff is testable without waiting."""
         if len({w.id for w in workers}) != len(workers):
             raise ValueError("worker ids must be unique")
         self.store = store
@@ -80,6 +103,11 @@ class Orchestrator:
         self.merger = merger
         self.worktree_root = Path(worktree_root)
         self.target = target
+        self.notify, self.backoff, self.max_rate_limited = notify, backoff, max_rate_limited
+        self.clock, self.sleep = clock, sleep
+        self._paused_until = 0.0
+        self._limited_in_a_row = 0
+        self.stopped = ""
 
     def run(self) -> RunReport:
         self.merger.recover()
@@ -91,7 +119,11 @@ class Orchestrator:
                 self._dispatch(pool, jobs)
                 self._start_review(pool, jobs)
                 if not jobs:
-                    break  # nothing running and nothing could start: done or stuck
+                    wait_s = self._paused_until - self.clock()
+                    if self.stopped or wait_s <= 0:
+                        break  # nothing running and nothing could start: done or stuck
+                    self.sleep(wait_s)  # rate-limited: resume once the pause ends
+                    continue
                 done, _ = wait(jobs, return_when=FIRST_COMPLETED)
                 for fut in done:
                     self._finish(fut, jobs.pop(fut))
@@ -99,7 +131,33 @@ class Orchestrator:
             tasks=self.store.list(),
             spent_usd=self.lead.budget.spent_usd,
             budget_exhausted=self.lead.budget.exhausted,
+            stopped=self.stopped,
         )
+
+    def _may_start(self) -> bool:
+        """No new agent run while the budget is spent, dispatch has stopped, or a
+        rate-limit pause is on."""
+        return (self.lead.can_dispatch() and not self.stopped
+                and self.clock() >= self._paused_until)
+
+    def _rate_limited(self, task_id: int, role: str, agent: str, e: RateLimited) -> None:
+        """Put the run back without counting an attempt, then pause, or stop."""
+        self.lead.budget.charge(e.cost_usd)
+        self._record(task_id, role, agent, "rate_limited", e.cost_usd,
+                     getattr(e, "usage", None), notes=str(e))
+        self.store.transition(task_id, Event.RATE_LIMITED)
+        self._limited_in_a_row += 1
+        if e.stop or self._limited_in_a_row >= self.max_rate_limited:
+            why = str(e) if e.stop else (
+                f"{self._limited_in_a_row} runs in a row were rate limited: {e}")
+            if not self.stopped:
+                self.stopped = why
+                self.notify(f"stopping dispatch: {why}")
+            return
+        first, longest = self.backoff
+        pause = min(first * 2 ** (self._limited_in_a_row - 1), longest)
+        self._paused_until = max(self._paused_until, self.clock() + pause)
+        self.notify(f"rate limited ({e}); pausing new runs for {pause:.0f}s")
 
     # -- dispatch ------------------------------------------------------------
 
@@ -107,7 +165,7 @@ class Orchestrator:
         busy_workers = {j.worker.id for j in jobs.values() if j.worker}
         busy_tasks = {j.task_id for j in jobs.values()}
         for w in self.workers:
-            if w.id in busy_workers or not self.lead.can_dispatch():
+            if w.id in busy_workers or not self._may_start():
                 continue
             task = (self._rework_for(w, busy_tasks) or self._stale_claim_for(w, busy_tasks)
                     or self._claim_for(w))
@@ -161,7 +219,7 @@ class Orchestrator:
         )
 
     def _start_review(self, pool: ThreadPoolExecutor, jobs: dict[Future, _Job]) -> None:
-        if any(j.kind == "review" for j in jobs.values()) or not self.lead.can_dispatch():
+        if any(j.kind == "review" for j in jobs.values()) or not self._may_start():
             return
         submitted = self.store.list(State.SUBMITTED)
         if not submitted:
@@ -185,12 +243,16 @@ class Orchestrator:
     def _finish_work(self, task_id: int, fut: Future, worker_id: str) -> None:
         try:
             result: WorkerResult = fut.result()
+        except RateLimited as e:
+            self._rate_limited(task_id, "worker", worker_id, e)
+            return
         except Exception as e:  # a crashed run is a bounded attempt, not a crash of SEAM
             cost = getattr(e, "cost_usd", 0.0)
             self.lead.budget.charge(cost)
             self._record(task_id, "worker", worker_id, "failed", cost, getattr(e, "usage", None))
             self.store.transition(task_id, Event.FAIL, review_notes=f"worker run failed: {e}")
             return
+        self._limited_in_a_row = 0
         self.lead.budget.charge(result.cost_usd)
         self._record(task_id, "worker", worker_id,
                      "scope_request" if result.scope_request else "diff",
@@ -226,10 +288,14 @@ class Orchestrator:
     def _finish_review(self, task_id: int, fut: Future) -> None:
         try:
             verdict: Verdict = fut.result()
+        except RateLimited as e:
+            self._rate_limited(task_id, "reviewer", self._reviewer_id(), e)
+            return
         except Exception as e:
             self._record(task_id, "reviewer", self._reviewer_id(), "failed", 0.0, None)
             self.store.transition(task_id, Event.FAIL, review_notes=f"review run failed: {e}")
             return
+        self._limited_in_a_row = 0
         self.lead.budget.charge(verdict.cost_usd)
         by_model = verdict.usage is not None or verdict.cost_usd > 0
         outcome = "approve" if verdict.approve else ("env_fail" if verdict.environment
