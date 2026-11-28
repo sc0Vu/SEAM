@@ -143,7 +143,7 @@ and free the branch: `git commit --allow-empty -m "initial commit" && git checko
 | command | what it does |
 |---|---|
 | `seam plan --repo R --goal "…" --out plan.json` | the LLM planner drafts a plan from a goal in prose (read-only, in the sandbox) and writes it for you to review or edit |
-| `seam plan --repo R --base plan.json --goal "…" --out plan2.json` | revise an existing plan (e.g. one you edited) instead of starting over: keeps its tasks unless the goal needs them changed, adds what it asks for, and lists every task removed, changed or added |
+| `seam plan --repo R --base plan.json --goal "…" --out plan2.json` | revise an existing plan (e.g. one you edited) instead of starting over: keeps its tasks unless the goal needs them changed, adds what it asks for, and lists every task removed, changed or added. With `--out` the same file as `--base`, it revises in place and keeps the old version as `plan.prev.json` |
 | `seam run --repo R --plan plan.json` | load the plan and run the team until nothing more can progress |
 | `seam run --repo R` | resume the tasks already in the state dir |
 | `seam add-goal --plan plan.json` | load a plan without running it |
@@ -218,7 +218,8 @@ credential in the shell you start the client from; don't put it in the MCP confi
 
 **Try the tools by hand: `seam-ui`.** A local web page that starts the real `seam-mcp`
 and drives it over stdio, as an MCP client would. It has a form for every tool, a plan
-editor (show a plan, edit it, validate and save, then run it), ruling buttons on
+editor (show a plan, edit it by hand or have Claude revise it in place, validate and
+save, then run it), ruling buttons on
 `inspect`, auto-refreshing `status` and `job`, and a call history. It asks before any
 call that spends or rules.
 

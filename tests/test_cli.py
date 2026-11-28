@@ -334,3 +334,27 @@ def test_no_proposals_says_so(tmp_path, capsys):
     capsys.readouterr()
     assert cli.main(["proposals", "--state-dir", state]) == 0
     assert capsys.readouterr().out.strip() == "no proposals recorded"
+
+
+def test_plan_may_revise_its_base_in_place(tmp_path, capsys, monkeypatch):
+    """--base and --out naming the same file is a revision in place, not a clash: it
+    gets past the existing-file check (here it stops later, at the credential)."""
+    for k in cli.AUTH_ENV:
+        monkeypatch.delenv(k, raising=False)
+    repo = make_repo(tmp_path, {"a.py": ""})
+    plan = tmp_path / "p.json"
+    plan.write_text((EXAMPLES / "case1.json").read_text())
+    assert cli.main(["plan", "--repo", str(repo), "--goal", "g", "--base", str(plan),
+                     "--out", str(plan), "--state-dir", str(tmp_path / "s")]) == 1
+    err = capsys.readouterr().err
+    assert "exists" not in err and "CLAUDE_CODE_OAUTH_TOKEN" in err
+
+
+def test_write_plan_in_place_keeps_the_previous_version(tmp_path):
+    out = tmp_path / "test3.json"
+    out.write_text("old")
+    kept = cli.write_plan(out, "new", in_place=True)
+    assert kept == tmp_path / "test3.prev.json" and kept.read_text() == "old"
+    assert out.read_text() == "new"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["test3.json", "test3.prev.json"]
+    assert cli.write_plan(tmp_path / "fresh.json", "x") is None  # a new plan: no copy

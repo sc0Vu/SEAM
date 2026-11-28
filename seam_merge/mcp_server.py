@@ -271,8 +271,9 @@ def draft_plan(cfg: Config, args: dict) -> str:
     if not isinstance(goal, str) or not goal.strip():
         raise ToolError("goal is required: the goal in prose")
     out = _plan_path(cfg, name)
-    if out.exists():
-        raise ToolError(f"plan {name!r} exists; pick another name")
+    if out.exists() and args.get("base") != name:
+        raise ToolError(f"plan {name!r} exists; pick another name, or revise it in "
+                        f"place with base={name!r}")
     cfg.plans.mkdir(parents=True, exist_ok=True)
     argv = ["plan", "--state-dir", str(cfg.state_dir), "--repo", str(repo),
             "--goal", goal, "--out", str(out), "--budget-usd", str(budget),
@@ -365,7 +366,9 @@ TOOLS = [
     Tool("draft_plan", "Start the LLM planner on a goal (background job; spends up to "
          "budget_usd). The plan is saved under `name` for review before any run. With "
          "`base`, it revises that saved plan instead of starting over: `goal` says what "
-         "to add or change, and every task removed, changed or added is reported.",
+         "to add or change, and every task removed, changed or added is reported. "
+         "With base equal to name, the plan is revised in place and its previous "
+         "version is kept as `<name>.prev`.",
          {"properties": {**REPO, "goal": {"type": "string"},
                          "name": {"type": "string", "description": "plan name"},
                          "base": {"type": "string",

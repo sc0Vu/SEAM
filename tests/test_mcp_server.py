@@ -320,3 +320,14 @@ def test_repo_is_required_when_the_server_allows_several(tmp_path, fake_jobs):
     text, failed = call(two, "draft_plan", goal="g", name="n", budget_usd=1)
     assert failed and "repo is required" in text and str(b) in text
     assert fake_jobs == []
+
+
+def test_draft_plan_revises_a_plan_in_place_only_with_itself_as_base(cfg, fake_jobs):
+    call(cfg, "save_plan", name="t3", plan=json.loads((EXAMPLES / "case1.json").read_text()))
+    text, failed = call(cfg, "draft_plan", goal="g", name="t3", budget_usd=1)
+    assert failed and "exists" in text and "base='t3'" in text
+    text, failed = call(cfg, "draft_plan", goal="drop shout", name="t3", base="t3",
+                        budget_usd=1)
+    assert not failed, text
+    flags = dict(zip(fake_jobs[0][2::2], fake_jobs[0][3::2], strict=False))
+    assert flags["--base"] == flags["--out"] == str(cfg.plans / "t3.json")

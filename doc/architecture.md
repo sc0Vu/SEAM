@@ -1100,6 +1100,10 @@ remote access. SEAM itself opens no port, so it adds no network attack surface.
 `rereview`,
 `cancel` and `amend` (with a saved plan) call `cli.main`, so they take the writer lock (§5) and obey the same
 rules (§3, human rulings). `save_plan` validates with `plan_from_dict` before saving.
+`draft_plan` with `base` equal to `name` revises that plan in place (`seam plan`
+with `--base` = `--out`): the previous version is copied to `<name>.prev.json` and the
+new one is swapped in atomically only when planning succeeds, so a failed revision
+leaves the plan as it was. Any other existing name is refused.
 `draft_plan` and `run` start `seam` as a detached background process that logs to
 `<state-dir>/jobs/<id>.log`, and return at once. The job's own wrapper process
 (`seam_merge.mcp_server --run-job`) appends `[seam-mcp] exit <code>` when `seam` ends, so

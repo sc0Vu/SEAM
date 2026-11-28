@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Revise a plan in place**: `seam plan --base p.json --out p.json` (MCP `draft_plan`
+  with `base` = `name`) keeps the previous version as `p.prev.json` and only replaces
+  the plan once planning succeeds. In `seam-ui`, the plan editor has a "Revise with
+  Claude" box: your edits are saved first, then Claude revises the plan, and the page
+  reopens it when the job ends.
 - **`--unsafe-host` (opt-in, UNSAFE)** on `plan`, `run`, `seam-mcp` and `seam-ui`:
   for machines with no container engine. Agents and tests run on the host as you,
   with open network egress, and it warns every launch. Kept: every integration gate,

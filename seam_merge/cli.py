@@ -218,8 +218,10 @@ def cmd_plan(args: argparse.Namespace) -> None:
     It only reads: the target is exported (no `.git`) and nothing in the repo moves."""
     repo = GitRepo(args.repo)
     out = Path(args.out)
-    if out.exists():
-        raise PreflightError(f"{out} exists; pick another --out")
+    in_place = bool(args.base) and out.exists() and out.resolve() == Path(args.base).resolve()
+    if out.exists() and not in_place:
+        raise PreflightError(f"{out} exists; pick another --out (or revise it in place "
+                             "with --base and --out both set to it)")
     base, goal_text, trimmed = None, args.goal, None
     if args.base:
         full, goal_text = base_plan(Path(args.base), args.goal)
@@ -250,8 +252,11 @@ def cmd_plan(args: argparse.Namespace) -> None:
     changes = plan_changes(base.tasks, draft.plan.tasks) if base else []
     checks = {"plan_changes": changes,
               "base_progress": trimmed.merged + trimmed.escalated} if base else {}
-    out.write_text(plan_to_json(draft, goal_text, claim_check=claims,
-                                unprobed_claims=unprobed, test_cmd_gaps=gaps, **checks))
+    kept = write_plan(out, plan_to_json(draft, goal_text, claim_check=claims,
+                                        unprobed_claims=unprobed, test_cmd_gaps=gaps,
+                                        **checks), in_place)
+    if kept:
+        print(f"revised {out} in place; the previous version is kept as {kept}")
     by_key = {t["key"]: t for t in draft.plan.tasks}
     for t in draft.plan.tasks:
         deps = f"  after {t.get('blocked_by')}" if t.get("blocked_by") else ""
@@ -268,6 +273,21 @@ def cmd_plan(args: argparse.Namespace) -> None:
     usage = format_usage(draft.usage) if draft.usage else "n/a"
     print(f"\nwrote {out}  (${draft.cost_usd:.2f}; {usage})")
     print(f"review it, then: seam run --repo {args.repo} --plan {out} ...")
+
+
+def write_plan(out: Path, text: str, in_place: bool = False) -> Path | None:
+    """Write a drafted plan to `out`. Revising in place (`--base` = `--out`) first
+    copies the current plan to `<stem>.prev.json` beside it, replacing an older copy,
+    and swaps the new file in atomically, so a failure never leaves a half-written
+    plan and the previous version can be restored. Returns that copy's path, if any."""
+    kept = None
+    if in_place:
+        kept = out.with_name(out.stem + ".prev.json")
+        shutil.copyfile(out, kept)
+    tmp = out.with_name(f".{out.name}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, out)
+    return kept
 
 
 def _print_claims(claims, unprobed=()) -> None:

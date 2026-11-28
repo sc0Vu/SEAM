@@ -103,6 +103,7 @@ const SPENDS = new Set(["draft_plan", "run"]);
 const RULINGS = new Set(["resolve", "rework", "rereview", "cancel", "amend"]);
 let TOOLS = {}, current = null, timer = null;
 const DRAFTS = {};  // what was typed into each tool's form, kept across tool switches
+const JOB_PLAN = {};  // planning job id -> the plan name it writes
 const $ = (id) => document.getElementById(id);
 const el = (tag, { dataset, ...props } = {}, kids = []) => {
   // `dataset` is read-only on elements: copy its keys instead of assigning it.
@@ -276,10 +277,18 @@ function show(name, args, res) {
     const state = exit === null ? "running" : exit === 0 ? "finished" : `FAILED (exit ${exit})`;
     $("result-line").append(` · ${state}`);
     if (failed) $("result-line").firstChild.className = "bad";
+    if (exit === 0 && JOB_PLAN[args.job]) {
+      const plan = JOB_PLAN[args.job];
+      $("extra").replaceChildren(el("div", { className: "row", style: "margin-top:10px" }, [
+        el("button", { className: "primary", textContent: `Open plan ${plan}`,
+                       onclick: () => { select("show_plan", { name: plan }); openPlan(plan); } })]));
+      return;
+    }
   }
   const extra = $("extra"); extra.replaceChildren();
   if (res.isError) return;
   const job = /started job (\S+?):/.exec(res.text);
+  if (job && name === "draft_plan") JOB_PLAN[job[1]] = args.name;
   if (job && current === name) { watchJob(job[1]); return; }
   if (name === "show_plan") planEditor(args.name, res.text, extra);
   if (name === "inspect") rulingButtons(args.task, extra);
@@ -300,6 +309,45 @@ function planEditor(planName, text, extra) {
   extra.append(el("h3", { textContent: "Review / edit plan", style: "margin:14px 0 6px" }), area,
                el("div", { className: "row", style: "margin-top:8px" }, [as, save, runBtn]));
   as.style.width = "200px";
+  reviseBox(area, as, extra);
+}
+
+// Ask the planner to revise this plan in place: your edits are saved first, so it
+// revises what you see; the server keeps the previous version as `<name>.prev`.
+function reviseBox(area, as, extra) {
+  const goal = el("textarea", { rows: 3, placeholder: "What to add, remove or change, in prose" });
+  const budget = el("input", { type: "number", step: "any", min: "0", value: "0.5" });
+  budget.style.width = "90px";
+  const repos = TOOLS.draft_plan?.inputSchema.properties.repo?.enum || [];
+  const repo = repos.length > 1
+    ? el("select", {}, repos.map((r) => el("option", { value: r, textContent: r }))) : null;
+  const go = el("button", { className: "primary", textContent: "Revise with Claude" });
+  go.onclick = async () => {
+    const name = as.value.trim();
+    if (!goal.value.trim()) { goal.focus(); return; }
+    const args = { name, base: name, goal: goal.value, budget_usd: Number(budget.value),
+                   ...(repo ? { repo: repo.value } : {}) };
+    if (!confirm(`Save your edits to ${name}, then revise it with Claude (up to $${args.budget_usd})?` +
+                 `\nThe current version is kept as ${name}.prev.`)) return;
+    go.disabled = true;
+    try {
+      const saved = await call("save_plan", { name, plan: area.value });
+      if (saved.isError) { show("save_plan", { name }, saved); return; }
+      const res = await call("draft_plan", args);
+      const job = /started job (\S+?):/.exec(res.text);
+      if (res.isError || !job) { show("draft_plan", args, res); return; }
+      JOB_PLAN[job[1]] = name;
+      watchJob(job[1]);
+    } finally { go.disabled = false; }
+  };
+  extra.append(el("h3", { textContent: "Revise with Claude", style: "margin:14px 0 6px" }), goal,
+    el("div", { className: "row", style: "margin-top:8px" },
+       [...(repo ? [repo] : []), "budget $", budget, go]));
+}
+
+// Show a saved plan in the editor (after a revision finishes).
+async function openPlan(name) {
+  show("show_plan", { name }, await call("show_plan", { name }));
 }
 
 function rulingButtons(task, extra) {
