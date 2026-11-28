@@ -72,17 +72,29 @@ through the proxy up to that cap.
 ## Requirements
 
 - macOS or Linux (not Windows), Python ≥ 3.11
-- Docker (on macOS, e.g. [Colima](https://github.com/abiosoft/colima)). Colima shares
+- Somewhere to run agents and tests. Pick **one** of these three; you never need more
+  than one:
+
+  | mode | needs | isolation |
+  |---|---|---|
+  | Docker (default) | Docker, `seam image build` | containers |
+  | `--runtime podman` | Podman, `seam image build --runtime podman` | containers |
+  | `--unsafe-host` | nothing extra: `claude` and the suite's tools on PATH | **none** |
+
+  Docker on macOS: e.g. [Colima](https://github.com/abiosoft/colima). Colima shares
   only `$HOME` with containers, so keep repos and state dirs under `$HOME`.
-  Podman also works: pass `--runtime podman` to `plan`, `run` and `image build`, or
-  export `SEAM_CONTAINER_RUNTIME=podman`. Podman support is unit-tested but has not
-  had a real-agent run yet; `run` checks the proxy and the network isolation before
-  any agent starts, so a gap shows up there rather than mid-run.
-- No container engine at all? `--unsafe-host` runs agents and tests directly on your
-  machine, as you. **This is unsafe:** a prompt-injected worker can read and change
-  your files and reach the network. Use it only on a throwaway machine or account. The
-  review, merge and full-suite gates still apply, and the credential still goes only to
-  a local proxy that enforces the token cap. See doc/architecture.md §14.
+  Podman is the same containers through a different engine: pass `--runtime podman`
+  to `plan`, `run` and `image build`, or export `SEAM_CONTAINER_RUNTIME=podman`.
+  Podman support is unit-tested but has not had a real-agent run yet; `run` checks
+  the proxy and the network isolation before any agent starts, so a gap shows up
+  there rather than mid-run.
+
+  `--unsafe-host` uses no container engine at all (no Docker, no Podman, no image):
+  agents and tests run directly on your machine, as you. **This is unsafe:** a
+  prompt-injected worker can read and change your files and reach the network. Use it
+  only on a throwaway machine or account. The review, merge and full-suite gates
+  still apply, and the credential still goes only to a local proxy that enforces the
+  token cap. See doc/architecture.md §14.
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) on the host (the reviewer
   uses your normal `claude` login).
 - One credential for the agents, as an environment variable — **exactly one** of:

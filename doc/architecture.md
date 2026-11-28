@@ -1176,7 +1176,9 @@ check (§10) is skipped. Only the warning says egress is open.
   MCP servers do not load into workers. A timeout kills the command's whole process
   group.
 
-**Requirements.** `claude` and the suite's tools (e.g. `python -m pytest`) on the
+**Requirements.** No container engine: host mode never calls Docker or Podman and
+needs no sandbox image (`--runtime` is ignored; every container call in `cli.py` sits
+behind the host-mode branch). `claude` and the suite's tools (e.g. `python -m pytest`) on the
 host PATH, instead of in the image.
 
 **Tested.** Unit tests run `HostSandbox` and `HostCredentialProxy` for real: env
