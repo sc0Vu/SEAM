@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Live job logs in seam-ui**: a running job's log (plan, run, loop, ...) streams
+  over a WebSocket as it is written, then the job's final state is shown. The token
+  travels as a WebSocket subprotocol and the Origin must be the page's own. The plan
+  editor also gains "Start loop…".
 - **`seam loop`**: the build loop. Each round runs the plan, evaluates it on the
   merged tree (earlier rounds' passing acceptance tests included), revises the plan
   from the gaps, and waits for your approval (`--approve`); `--auto` skips that wait

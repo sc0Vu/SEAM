@@ -208,8 +208,10 @@ function readForm(tool, inputs) {
   return args;
 }
 
+let liveView = null;
 function select(name, prefill = {}) {
   clearInterval(timer); timer = null;
+  if (liveView?.stop) liveView.stop();
   current = name;
   const given = Object.keys(prefill).length > 0;
   if (!given) prefill = DRAFTS[name] || {};
@@ -258,7 +260,8 @@ function select(name, prefill = {}) {
   };
   if ((name === "status" || name === "list_plans" || name === "list_jobs" || name === "loop")
       && !given) fire();
-  return { fire, auto };
+  liveView = { fire, auto };
+  return liveView;
 }
 
 // The exit code of a finished job's log, or null while it runs.
@@ -267,11 +270,29 @@ function jobExit(text) {
   return m ? Number(m[1]) : null;
 }
 
-// Open a job and poll it until it finishes, so a failed start is seen, not missed.
+// Open a job and follow it to its end: its log streams live over a WebSocket, and
+// when the job ends the final state (exit, error, next steps) is shown. Without a
+// WebSocket the job is polled every 5 s instead.
 function watchJob(job) {
   const view = select("job", { job });
-  view.auto.checked = true;
-  view.auto.onchange();
+  const poll = () => { view.auto.checked = true; view.auto.onchange(); };
+  let ws, opened = false;
+  try {
+    const scheme = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(`${scheme}://${location.host}/api/logs/${encodeURIComponent(job)}`, ["seam", TOKEN]);
+  } catch { return poll(); }
+  $("result").hidden = false;
+  $("result-line").replaceChildren(el("span", { className: "ok", textContent: "live" }), ` · ${job} · streaming`);
+  const out = $("out"); out.textContent = ""; out.className = "out";
+  $("extra").replaceChildren();
+  ws.onopen = () => { opened = true; };
+  ws.onmessage = (m) => {
+    const stick = out.scrollTop + out.clientHeight >= out.scrollHeight - 20;
+    out.textContent = (out.textContent + m.data).slice(-200000);
+    if (stick) out.scrollTop = out.scrollHeight;
+  };
+  ws.onclose = () => { if (current !== "job") return; if (opened) view.fire(); else poll(); };
+  view.stop = () => ws.close();
 }
 
 function show(name, args, res) {
@@ -356,6 +377,8 @@ function planEditor(planName, text, extra) {
   const save = el("button", { className: "primary", textContent: "Validate & save as" });
   const runBtn = el("button", { className: "secondary", textContent: "Run this plan…",
                                 onclick: () => select("run", { plan: as.value }) });
+  const loopBtn = el("button", { className: "secondary", textContent: "Start loop…",
+                                 onclick: () => select("loop_start", { plan: as.value }) });
   const evalBtn = el("button", { className: "secondary", textContent: "Evaluate on target",
     onclick: async () => {
       const res = await call("evaluate", { plan: as.value });
@@ -369,7 +392,8 @@ function planEditor(planName, text, extra) {
     finally { save.disabled = false; }
   };
   extra.append(el("h3", { textContent: "Review / edit plan", style: "margin:14px 0 6px" }), area,
-               el("div", { className: "row", style: "margin-top:8px" }, [as, save, runBtn, evalBtn]));
+               el("div", { className: "row", style: "margin-top:8px" }, [as, save, runBtn, evalBtn,
+                 ...(TOOLS.loop_start ? [loopBtn] : [])]));
   as.style.width = "200px";
   reviseBox(area, as, extra);
 }

@@ -1152,7 +1152,15 @@ it binds 127.0.0.1 only; each API call must carry a random per-launch token in a
 page never grants); and the Host header must name the loopback address, which blocks
 DNS rebinding. The token travels in the URL fragment, so it never appears in a request
 line or a log. Agent-written text (diffs, notes, plans) is rendered as text, never as
-HTML. Tests drive a real `seam-mcp` child through the page's HTTP API.
+HTML. *Live job logs* stream over a WebSocket (`/api/logs/<job>`, stdlib RFC 6455,
+server-to-page text frames): the server tails `<state-dir>/jobs/<job>.log` (a job
+name matching the plan-name pattern, never a path) and sends a close frame once the
+job's exit line is written; the page then shows the job's final state. A browser
+cannot set a header on a WebSocket, so the token comes as a subprotocol
+(`["seam", token]`), and the Origin must be the page's own: browsers let any site
+open a WebSocket to localhost, so without that check a malicious page could read
+job logs (cross-site WebSocket hijacking). Host is checked as for every request.
+Without a WebSocket the page polls instead. Tests drive a real `seam-mcp` child through the page's HTTP API.
 
 ## 14. Host mode — `--unsafe-host` (built; opt-in, unsafe)
 

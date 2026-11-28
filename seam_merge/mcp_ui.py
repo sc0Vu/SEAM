@@ -14,14 +14,25 @@ Safety, since this opens a port where `seam-mcp` itself opens none:
   this server never grants;
 - the Host header must name the loopback address, which defeats DNS rebinding.
 
+Job logs stream live over a WebSocket (`/api/logs/<job>`): the page cannot set a
+header on a WebSocket, so it offers the token as a subprotocol (`["seam", token]`),
+and the Origin must be this page's own, since browsers let any site open a WebSocket
+to localhost. The server tails `<state-dir>/jobs/<job>.log` (a job name, never a
+path) and closes when the job's exit line appears. Read-only; stdlib only.
+
 Stdlib only, as SEAM has no runtime dependencies. The page is `mcp_ui.html`.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import codecs
+import hashlib
 import json
+import re
 import secrets
+import select
 import subprocess
 import sys
 import threading
@@ -34,6 +45,12 @@ from seam_merge import __version__
 from seam_merge.engine.errors import SeamError
 
 PROTOCOL_VERSION = "2025-06-18"
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455
+WS_PROTOCOL = "seam"
+_JOB = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_JOB_EXIT = re.compile(rb"\[seam-mcp\] exit -?\d+\s*$")
+POLL_S = 0.3  # how often a streamed log is checked for new output
+CHUNK = 32_000
 MAX_BODY = 1_000_000  # a plan is the largest thing a call sends
 TOKEN_HEADER = "X-Seam-Token"
 
@@ -97,12 +114,30 @@ class McpClient:
             self._proc.kill()
 
 
+def ws_accept(key: str) -> str:
+    return base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+
+
+def ws_frame(payload: bytes, opcode: int = 0x1) -> bytes:
+    """One unmasked, final server frame (text by default; 0x8 close)."""
+    n = len(payload)
+    if n < 126:
+        head = bytes([0x80 | opcode, n])
+    elif n < 1 << 16:
+        head = bytes([0x80 | opcode, 126]) + n.to_bytes(2, "big")
+    else:
+        head = bytes([0x80 | opcode, 127]) + n.to_bytes(8, "big")
+    return head + payload
+
+
 def page() -> bytes:
     return resources.files("seam_merge").joinpath("mcp_ui.html").read_bytes()
 
 
-def make_handler(client: McpClient, token: str, port_ref: list[int]):
-    """The HTTP handler: the page at `/`, and `/api/*` forwarded to `client`."""
+def make_handler(client: McpClient, token: str, port_ref: list[int],
+                 jobs_dir: Path | None = None):
+    """The HTTP handler: the page at `/`, `/api/*` forwarded to `client`, and
+    `/api/logs/<job>` streaming a job's log from `jobs_dir` over a WebSocket."""
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "seam-ui"
@@ -136,8 +171,87 @@ def make_handler(client: McpClient, token: str, port_ref: list[int]):
                 return False
             return True
 
+        def _origin_ok(self) -> bool:
+            """A browser always sends Origin on a WebSocket: it must be this page."""
+            origin = self.headers.get("Origin")
+            port = port_ref[0]
+            return origin is None or origin in {f"http://127.0.0.1:{port}",
+                                                f"http://localhost:{port}"}
+
+        def _stream_log(self, name: str) -> None:
+            if not self._host_ok() or not self._origin_ok():
+                return self._json(403, {"error": "bad Host or Origin"})
+            offered = [p.strip() for p in self.headers.get("Sec-WebSocket-Protocol", "").split(",")]
+            if WS_PROTOCOL not in offered or not any(
+                    secrets.compare_digest(p, token) for p in offered):
+                return self._json(403, {"error": "missing or wrong token"})
+            key = self.headers.get("Sec-WebSocket-Key")
+            if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
+                return self._json(400, {"error": "expected a WebSocket upgrade"})
+            if jobs_dir is None or not _JOB.match(name):
+                return self._json(404, {"error": "no such job"})
+            log = jobs_dir / f"{name}.log"
+            if not log.is_file():
+                return self._json(404, {"error": "no such job"})
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", ws_accept(key))
+            self.send_header("Sec-WebSocket-Protocol", WS_PROTOCOL)
+            self.end_headers()
+            self.close_connection = True
+            try:
+                self._tail(log)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass  # the page went away
+
+        def _tail(self, log: Path) -> None:
+            """Send the log as it grows; close (1000) once the job's exit is written,
+            or when the page closes its side."""
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            offset, sock = 0, self.connection
+            while True:
+                with log.open("rb") as f:
+                    f.seek(offset)
+                    data = f.read()
+                if data:
+                    offset += len(data)
+                    text = decoder.decode(data)
+                    for i in range(0, len(text), CHUNK):
+                        self.wfile.write(ws_frame(text[i:i + CHUNK].encode()))
+                    self.wfile.flush()
+                    with log.open("rb") as f:
+                        f.seek(max(0, offset - 200))
+                        if _JOB_EXIT.search(f.read()):
+                            self.wfile.write(ws_frame((1000).to_bytes(2, "big"), 0x8))
+                            self.wfile.flush()
+                            return
+                readable, _, _ = select.select([sock], [], [], POLL_S)
+                if readable and self._client_closed():
+                    return
+
+        def _client_closed(self) -> bool:
+            """Read one client frame; True if it is a close (or the socket ended).
+            Pings and text from the page are read and ignored."""
+            head = self.rfile.read(2)
+            if len(head) < 2:
+                return True
+            opcode, n = head[0] & 0x0F, head[1] & 0x7F
+            if n == 126:
+                n = int.from_bytes(self.rfile.read(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self.rfile.read(8), "big")
+            self.rfile.read((4 if head[1] & 0x80 else 0) + n)
+            if opcode == 0x8:
+                self.wfile.write(ws_frame(b"\x03\xe8", 0x8))
+                self.wfile.flush()
+                return True
+            return False
+
         def do_GET(self):  # noqa: N802 (http.server's naming)
             path = self.path.split("?", 1)[0]
+            if path.startswith("/api/logs/"):
+                return self._stream_log(path[len("/api/logs/"):])
             if path == "/":
                 if not self._host_ok():
                     return self._json(403, {"error": "bad Host header"})
@@ -177,12 +291,15 @@ def make_handler(client: McpClient, token: str, port_ref: list[int]):
     return Handler
 
 
-def serve(mcp_argv: list[str], port: int = 0, open_browser: bool = True) -> None:
+def serve(mcp_argv: list[str], port: int = 0, open_browser: bool = True,
+          jobs_dir: Path | None = None) -> None:
     """Start `seam-mcp` and the page; run until interrupted."""
     client = McpClient(mcp_argv)
     token = secrets.token_urlsafe(24)
     port_ref = [port]
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(client, token, port_ref))
+    httpd = ThreadingHTTPServer(("127.0.0.1", port),
+                                make_handler(client, token, port_ref, jobs_dir))
+    httpd.daemon_threads = True  # a streaming log never keeps the server from exiting
     port_ref[0] = httpd.server_address[1]
     url = f"http://127.0.0.1:{port_ref[0]}/#token={token}"
     print(f"seam-ui: {url}\n(Ctrl-C to stop; the token is in the URL fragment, so it is "
@@ -225,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
         mcp_argv.append("--unsafe-host")
     if a.allow_loop_auto:
         mcp_argv.append("--allow-loop-auto")
-    serve(mcp_argv, a.port, not a.no_browser)
+    serve(mcp_argv, a.port, not a.no_browser, Path(a.state_dir).resolve() / "jobs")
     return 0
 
 

@@ -122,3 +122,117 @@ def test_dead_child_is_reported(tmp_path):
     client._proc.wait()
     with pytest.raises(U.McpClientError):
         client.request("tools/list")
+
+
+# -- live job logs over a WebSocket ---------------------------------------------------
+
+import base64  # noqa: E402
+import os  # noqa: E402
+import socket  # noqa: E402
+import time  # noqa: E402
+
+
+@pytest.fixture
+def logs_ui(tmp_path):
+    """A page whose `/api/logs/<job>` tails tmp_path/jobs (no seam-mcp needed)."""
+    jobs = tmp_path / "jobs"
+    jobs.mkdir()
+    port_ref = [0]
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), U.make_handler(None, TOKEN, port_ref, jobs))
+    httpd.daemon_threads = True
+    port_ref[0] = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield port_ref[0], jobs
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def ws_open(port, job, protocols=("seam", TOKEN), origin="self", host=None):
+    sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+    key = base64.b64encode(os.urandom(16)).decode()
+    lines = [f"GET /api/logs/{job} HTTP/1.1", f"Host: {host or f'127.0.0.1:{port}'}",
+             "Upgrade: websocket", "Connection: Upgrade", f"Sec-WebSocket-Key: {key}",
+             "Sec-WebSocket-Version: 13"]
+    if protocols:
+        lines.append("Sec-WebSocket-Protocol: " + ", ".join(protocols))
+    if origin:
+        lines.append(f"Origin: {f'http://127.0.0.1:{port}' if origin == 'self' else origin}")
+    sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+    head = b""
+    while b"\r\n\r\n" not in head:
+        head += sock.recv(1)
+    status = int(head.split()[1])
+    if status == 101:
+        assert f"Sec-WebSocket-Accept: {U.ws_accept(key)}".encode() in head
+        assert b"Sec-WebSocket-Protocol: seam" in head
+    return sock, status
+
+
+def ws_read(sock):
+    """(opcode, payload) of one server frame."""
+    head = sock.recv(2, socket.MSG_WAITALL)
+    n = head[1] & 0x7F
+    if n == 126:
+        n = int.from_bytes(sock.recv(2, socket.MSG_WAITALL), "big")
+    elif n == 127:
+        n = int.from_bytes(sock.recv(8, socket.MSG_WAITALL), "big")
+    return head[0] & 0x0F, sock.recv(n, socket.MSG_WAITALL) if n else b""
+
+
+def test_a_job_log_streams_live_and_closes_when_the_job_ends(logs_ui):
+    port, jobs = logs_ui
+    log = jobs / "run-1.log"
+    log.write_text("[seam-mcp] job: run c1\nchecking the suite...\n")
+    sock, status = ws_open(port, "run-1")
+    assert status == 101
+    got = ""
+    while "checking the suite" not in got:
+        got += ws_read(sock)[1].decode()
+    with log.open("a") as f:  # the job writes more while the page watches
+        f.write("task 1 merged ✓\n")
+    got = ""
+    while "merged" not in got:
+        got += ws_read(sock)[1].decode()
+    assert "✓" in got  # utf-8 survives chunking
+    with log.open("a") as f:
+        f.write("\n[seam-mcp] exit 0\n")
+    frames = [ws_read(sock)]
+    while frames[-1][0] != 0x8:
+        frames.append(ws_read(sock))
+    assert "exit 0" in "".join(p.decode() for op, p in frames if op == 0x1)
+    assert frames[-1] == (0x8, (1000).to_bytes(2, "big"))
+    sock.close()
+
+
+@pytest.mark.parametrize("kw, job, status", [
+    ({"protocols": None}, "run-1", 403),
+    ({"protocols": ("seam", "wrong")}, "run-1", 403),
+    ({"protocols": (TOKEN,)}, "run-1", 403),  # the token alone, without "seam"
+    ({"origin": "https://evil.example"}, "run-1", 403),  # cross-site WebSocket hijacking
+    ({"host": "evil.example"}, "run-1", 403),  # DNS rebinding
+    ({}, "..%2Fseam.sqlite", 404),
+    ({}, "nope", 404),
+])
+def test_log_stream_refusals(logs_ui, kw, job, status):
+    port, jobs = logs_ui
+    (jobs / "run-1.log").write_text("x\n")
+    sock, got = ws_open(port, job, **kw)
+    sock.close()
+    assert got == status
+
+
+def test_the_page_closing_ends_the_stream(logs_ui):
+    port, jobs = logs_ui
+    (jobs / "run-2.log").write_text("running\n")
+    sock, _ = ws_open(port, "run-2")
+    ws_read(sock)
+    mask = os.urandom(4)
+    payload = bytes(b ^ mask[i % 4] for i, b in enumerate((1000).to_bytes(2, "big")))
+    sock.sendall(bytes([0x88, 0x80 | 2]) + mask + payload)  # a masked client close
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        op, _ = ws_read(sock)
+        if op == 0x8:
+            break
+    assert op == 0x8
+    sock.close()
