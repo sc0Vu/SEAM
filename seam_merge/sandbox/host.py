@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -62,8 +63,30 @@ class HostSandbox:
     def env(self) -> dict[str, str]:
         env = {k: os.environ[k] for k in ENV_ALLOW if k in os.environ}
         env["HOME"] = str(self.home)
+        shim = self._python_shim(env.get("PATH", os.defpath))
+        if shim:
+            env["PATH"] = f"{shim}{os.pathsep}{env.get('PATH', os.defpath)}"
         env.update(self.env_values)
         return env
+
+    def _python_shim(self, path: str) -> Path | None:
+        """A directory with `python` -> `python3`, when the host has only `python3`.
+        Plans, suites and the claim and acceptance checks say `python -m pytest`, as
+        the sandbox image does; many hosts (macOS) have no `python`. Which interpreter
+        it is, and whether it has pytest and the project's dependencies, stays the
+        user's choice: an activated venv's `python` is found first and needs no shim."""
+        if shutil.which("python", path=path):
+            return None
+        python3 = shutil.which("python3", path=path)
+        if not python3:
+            return None
+        shim = self.home / ".seam-bin"
+        shim.mkdir(parents=True, exist_ok=True)
+        link = shim / "python"
+        if not link.exists() or os.path.realpath(link) != os.path.realpath(python3):
+            link.unlink(missing_ok=True)
+            link.symlink_to(python3)
+        return shim
 
     def run(self, cmd: str, workdir: Path, timeout: float) -> RunResult:
         self.home.mkdir(parents=True, exist_ok=True)

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fix (`--unsafe-host`):** on hosts with `python3` but no `python` (macOS), every
+  `python -m pytest` (suite, claim and acceptance checks) failed with exit 127. Host
+  commands now get a `python` link to `python3` when `python` is missing.
 - **Spec and acceptance tests in plans**: the planner writes a `spec` (what it does,
   the shared interfaces, non-goals) and, per task, an `acceptance` scenario with a
   pytest file checking it. `seam plan` runs each acceptance test on today's code,

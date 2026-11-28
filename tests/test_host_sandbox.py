@@ -3,6 +3,7 @@ on this machine. No model calls; the proxy is started with a dummy credential.""
 
 import argparse
 import http.client
+import shutil
 import time
 from pathlib import Path
 
@@ -105,3 +106,28 @@ def test_unsafe_host_preflight_warns_and_needs_claude(tmp_path, capsys, monkeypa
     monkeypatch.setattr(cli.shutil, "which", lambda name: None)
     with pytest.raises(cli.PreflightError, match="claude"):
         cli.preflight_sandbox(_args(tmp_path, True), None)
+
+
+def test_python_resolves_on_a_host_that_only_has_python3(tmp_path, monkeypatch):
+    """macOS hosts often have no `python`; suites and checks say `python -m pytest`."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    py3 = bin_ / "python3"
+    py3.write_text("#!/bin/sh\necho shimmed-python3 \"$@\"\n")
+    py3.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
+    if shutil.which("python", path="/usr/bin:/bin"):
+        pytest.skip("this host has a system `python`; the shim is not needed")
+    res = HostSandbox(tmp_path / "home").run("python -m pytest -q", tmp_path, timeout=30)
+    assert res.output.strip() == "shimmed-python3 -m pytest -q"
+
+
+def test_an_existing_python_wins_over_the_shim(tmp_path, monkeypatch):
+    bin_ = tmp_path / "venv"
+    bin_.mkdir()
+    for name in ("python", "python3"):
+        exe = bin_ / name
+        exe.write_text(f"#!/bin/sh\necho {name}\n")
+        exe.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
+    assert HostSandbox(tmp_path / "home").run("python", tmp_path, 30).output.strip() == "python"

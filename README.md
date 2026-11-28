@@ -90,7 +90,9 @@ through the proxy up to that cap.
   there rather than mid-run.
 
   `--unsafe-host` uses no container engine at all (no Docker, no Podman, no image):
-  agents and tests run directly on your machine, as you. **This is unsafe:** a
+  agents and tests run directly on your machine, as you. Run it from a shell whose
+  `python` (a venv is best) has pytest and your project's dependencies; a host with
+  only `python3` gets a `python` link to it. **This is unsafe:** a
   prompt-injected worker can read and change your files and reach the network. Use it
   only on a throwaway machine or account. The review, merge and full-suite gates
   still apply, and the credential still goes only to a local proxy that enforces the

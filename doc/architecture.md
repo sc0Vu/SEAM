@@ -1188,6 +1188,14 @@ check (§10) is skipped. Only the warning says egress is open.
   MCP servers do not load into workers. A timeout kills the command's whole process
   group.
 
+**`python` on the host.** Plans, suites and the claim and acceptance checks run
+`python -m pytest`, as in the image; many hosts (macOS) have only `python3`, and the
+first host-mode plan (2026-11-29) got exit 127 from both checks. When `python` is
+missing and `python3` is not, `HostSandbox` puts a `python` -> `python3` link first
+on the PATH it gives commands. An activated venv's `python` is found first. That
+interpreter must have pytest and the project's dependencies (the user's setup, as
+the image is in container mode).
+
 **Requirements.** No container engine: host mode never calls Docker or Podman and
 needs no sandbox image (`--runtime` is ignored; every container call in `cli.py` sits
 behind the host-mode branch). `claude` and the suite's tools (e.g. `python -m pytest`) on the
