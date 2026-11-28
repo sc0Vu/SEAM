@@ -1243,6 +1243,15 @@ goal ─▶ CLARIFY ─▶ SPEC (elephant) ─▶ PLAN ─▶ GOLDFISH REVIEW �
    $0.03. One finding was wrong (it reported the snapshot's missing `.git` as "not a
    git repository"); the prompt now says the snapshot never has `.git`. One run: the
    question quality is not measured.
+
+   *Built* (MCP and seam-ui): `clarify` starts the same job, saving into
+   `<state-dir>/decisions/<name>.json`; `show_decisions` reads one (or lists them);
+   `answer_decisions` sets answers by key (an option, the human's own words, or null
+   for the default) and validates the file; `draft_plan` takes `decisions` (a saved
+   name, never a path) and then needs no `goal`. A malformed decisions file fails the
+   `draft_plan` call, not the job. seam-ui shows the decisions as a form (a radio per
+   option, "other" for your own words, the recommendation and its reason, the
+   findings) and offers to draft a plan from them.
 2. **Spec (elephant).** Goal + answers → `spec.md`: what the product does, the
    shared interfaces (the frozen contract of invariant 7), and non-goals. Claims about
    existing behavior keep their claim probes (§12). Each plan task's `spec_ref`

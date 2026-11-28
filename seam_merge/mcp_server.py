@@ -9,10 +9,11 @@ dir, the repos it may plan or run on (`--repo`, repeatable), and the most a sing
 or plan may spend (`--max-budget-usd`). A client, or a prompt injected into one,
 cannot point SEAM at other paths or start an uncapped run.
 
-Tools: status, inspect, the human rulings (resolve, rework, rereview, cancel), plans (draft,
-list, save, show), amend (change a goal's direction), run, and the background jobs
-(list_jobs, and job for one job's log). `run` and `draft_plan` start `seam` (the CLI)
-as a background process and return at once; `run` takes the state dir's writer lock
+Tools: status, inspect, the human rulings (resolve, rework, rereview, cancel), clarify
+(clarify, show_decisions, answer_decisions), plans (draft, list, save, show), amend
+(change a goal's direction), run, and the background jobs (list_jobs, and job for one
+job's log). `run`, `clarify` and `draft_plan` start `seam` (the CLI) as a background
+process and return at once; `run` takes the state dir's writer lock
 itself, so this server never writes task state concurrently with it (the single-writer
 condition for sqlite). Everything else goes through `cli.main`, so it gets the same
 checks, locking, and messages as the command line.
@@ -37,6 +38,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from seam_merge import __version__, cli
+from seam_merge.coordinator.clarify import (
+    ClarifyError,
+    decision_from_dict,
+    load_decisions,
+)
 from seam_merge.coordinator.lead import plan_from_dict
 from seam_merge.engine.errors import SeamError
 from seam_merge.store.lock import active_writer
@@ -79,6 +85,10 @@ class Config:
     @property
     def jobs(self) -> Path:
         return self.state_dir / "jobs"
+
+    @property
+    def decisions(self) -> Path:
+        return self.state_dir / "decisions"
 
 
 @dataclass
@@ -307,16 +317,27 @@ def run_job(log_path: str, argv: list[str]) -> int:
 def draft_plan(cfg: Config, args: dict) -> str:
     repo, name, budget = _repo(cfg, args), _name(args), _budget(cfg, args)
     goal = args.get("goal")
-    if not isinstance(goal, str) or not goal.strip():
-        raise ToolError("goal is required: the goal in prose")
+    decided = _decisions_path(cfg, _name(args, "decisions")) if "decisions" in args else None
+    if decided is not None and not decided.exists():
+        raise ToolError(f"no decisions {decided.stem!r}; run `clarify` first")
+    if goal is not None and (not isinstance(goal, str) or not goal.strip()):
+        raise ToolError("goal must be the goal in prose")
+    if goal is None and decided is None:
+        raise ToolError("goal is required (the goal in prose), or decisions: a name "
+                        "`clarify` saved")
     out = _plan_path(cfg, name)
     if out.exists() and args.get("base") != name:
         raise ToolError(f"plan {name!r} exists; pick another name, or revise it in "
                         f"place with base={name!r}")
     cfg.plans.mkdir(parents=True, exist_ok=True)
     argv = ["plan", "--state-dir", str(cfg.state_dir), "--repo", str(repo),
-            "--goal", goal, "--out", str(out), "--budget-usd", str(budget),
+            "--out", str(out), "--budget-usd", str(budget),
             "--target", _target(args), *cfg.sandbox_args()]
+    if goal is not None:
+        argv += ["--goal", goal]
+    if decided is not None:
+        load_decisions(decided)  # a ClarifyError (a SeamError) now, not in the job
+        argv += ["--decisions", str(decided)]
     if "base" in args:
         # A saved plan by name, never a path: the client stays inside the plans dir.
         base = _plan_path(cfg, _name(args, "base"))
@@ -328,9 +349,76 @@ def draft_plan(cfg: Config, args: dict) -> str:
         label = f"plan {name} (revision {what})"
     else:
         label = f"plan {name}"
+    if decided is not None:
+        label += f" (to decisions {decided.stem})"
     job = _start_job(cfg, "plan", argv, label)
     return (f"started job {job}: planning (cap ${budget:.2f}). Poll `job` for progress; "
             f"when done, read it with show_plan name={name!r}, then `run` it.")
+
+
+def _decisions_path(cfg: Config, name: str) -> Path:
+    return cfg.decisions / f"{name}.json"
+
+
+def clarify(cfg: Config, args: dict) -> str:
+    """Start `seam clarify` in the background; the decisions are saved under `name`."""
+    repo, name, budget = _repo(cfg, args), _name(args), _budget(cfg, args)
+    goal = args.get("goal")
+    if not isinstance(goal, str) or not goal.strip():
+        raise ToolError("goal is required: the goal in prose")
+    out = _decisions_path(cfg, name)
+    if out.exists():
+        raise ToolError(f"decisions {name!r} exist; pick another name")
+    cfg.decisions.mkdir(parents=True, exist_ok=True)
+    argv = ["clarify", "--state-dir", str(cfg.state_dir), "--repo", str(repo),
+            "--goal", goal, "--out", str(out), "--budget-usd", str(budget),
+            "--target", _target(args), *cfg.sandbox_args()]
+    job = _start_job(cfg, "clarify", argv, f"clarify {name}")
+    return (f"started job {job}: clarifying (cap ${budget:.2f}). When done, read the "
+            f"questions with show_decisions name={name!r}, answer them with "
+            f"answer_decisions, then draft_plan with decisions={name!r}.")
+
+
+def show_decisions(cfg: Config, args: dict) -> str:
+    """A saved decisions file; without `name`, the names saved."""
+    if "name" not in args:
+        have = sorted(p.stem for p in cfg.decisions.glob("*.json")) \
+            if cfg.decisions.exists() else []
+        return "decisions: " + (", ".join(have) or "none (clarify makes them)")
+    path = _decisions_path(cfg, _name(args))
+    if not path.exists():
+        raise ToolError(f"no decisions {path.stem!r}")
+    return path.read_text()
+
+
+def answer_decisions(cfg: Config, args: dict) -> str:
+    """Set answers ({key: text or null}) in a saved decisions file, validated."""
+    path = _decisions_path(cfg, _name(args))
+    if not path.exists():
+        raise ToolError(f"no decisions {path.stem!r}")
+    answers = args.get("answers")
+    if not isinstance(answers, dict):
+        raise ToolError("answers must be an object: {decision key: answer or null}")
+    data = json.loads(path.read_text())
+    by_key = {d.get("key"): d for d in data.get("decisions", []) if isinstance(d, dict)}
+    unknown = sorted(set(answers) - set(by_key))
+    if unknown:
+        raise ToolError(f"no such decision(s) {unknown}; keys are {sorted(by_key)}")
+    for key, answer in answers.items():
+        if answer is not None and not isinstance(answer, str):
+            raise ToolError(f"{key}: an answer is text or null")
+        by_key[key]["answer"] = answer.strip() if answer and answer.strip() else None
+    try:
+        for d in data["decisions"]:
+            decision_from_dict(d, answered=True)
+    except ClarifyError as e:
+        raise ToolError(str(e)) from None
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.replace(path)
+    open_ = [d["key"] for d in data["decisions"] if not d.get("answer")]
+    return (f"saved {len(answers)} answer(s) to {path.stem!r}"
+            + (f"; still on the recommended default: {open_}" if open_ else ""))
 
 
 def _target(args: dict) -> str:
@@ -446,18 +534,38 @@ TOOLS = [
          {"properties": {**TASK, **NOTES}, "required": ["task"]}, rereview),
     Tool("cancel", "Cancel a task and every task that depends on it.",
          {"properties": {**TASK, **NOTES}, "required": ["task"]}, cancel, destructive=True),
+    Tool("clarify", "Before planning: ask the planner what the goal leaves open "
+         "(background job; spends up to budget_usd). Saves decisions under `name`: "
+         "product or preference questions with options and a recommended default, plus "
+         "facts it read from the repo. Answer with answer_decisions, then draft_plan "
+         "with decisions=name.",
+         {"properties": {**REPO, "goal": {"type": "string"},
+                         "name": {"type": "string", "description": "decisions name"},
+                         **BUDGET, **TARGET},
+          "required": ["goal", "name", "budget_usd"]}, clarify),
+    Tool("show_decisions", "Read saved decisions (questions, options, recommended "
+         "default, current answer); without `name`, list them.",
+         {"properties": {"name": {"type": "string"}}}, show_decisions, read_only=True),
+    Tool("answer_decisions", "Answer saved decisions: `answers` maps a decision key to "
+         "an option or your own words (null: back to the recommended default).",
+         {"properties": {"name": {"type": "string"},
+                         "answers": {"type": "object"}},
+          "required": ["name", "answers"]}, answer_decisions),
     Tool("draft_plan", "Start the LLM planner on a goal (background job; spends up to "
          "budget_usd). The plan is saved under `name` for review before any run. With "
          "`base`, it revises that saved plan instead of starting over: `goal` says what "
          "to add or change, and every task removed, changed or added is reported. "
          "With base equal to name, the plan is revised in place and its previous "
-         "version is kept as `<name>.prev`.",
+         "version is kept as `<name>.prev`. With `decisions` (a name `clarify` saved), "
+         "it plans to those answers; `goal` is then optional.",
          {"properties": {**REPO, "goal": {"type": "string"},
+                         "decisions": {"type": "string",
+                                       "description": "saved decisions to plan to"},
                          "name": {"type": "string", "description": "plan name"},
                          "base": {"type": "string",
                                   "description": "a saved plan to revise (optional)"},
                          **BUDGET, **TARGET},
-          "required": ["goal", "name", "budget_usd"]}, draft_plan),
+          "required": ["name", "budget_usd"]}, draft_plan),
     Tool("amend", "Change direction: replace goal `from_goal` with a saved plan. "
          "Cancels the old goal's unstarted tasks (and, with cancel_in_flight, its started "
          "ones); merged work stays. The old goal's spend counts toward the new budget.",

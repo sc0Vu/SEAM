@@ -95,12 +95,13 @@ pre.out.error { background: var(--err-bg); color: var(--err); }
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get("token") || "";
 const GROUPS = [
   ["Observe", ["status", "list_jobs", "job", "inspect"]],
-  ["Plan", ["list_plans", "draft_plan", "show_plan", "save_plan"]],
+  ["Plan", ["list_plans", "clarify", "show_decisions", "draft_plan", "show_plan", "save_plan"]],
   ["Execute", ["run", "amend"]],
   ["Rulings", ["resolve", "rework", "rereview", "cancel"]],
 ];
-const SPENDS = new Set(["draft_plan", "run"]);
+const SPENDS = new Set(["draft_plan", "run", "clarify"]);
 const RULINGS = new Set(["resolve", "rework", "rereview", "cancel", "amend"]);
+const JOB_DECISIONS = {};  // clarify job id -> the decisions name it writes
 let TOOLS = {}, current = null, timer = null;
 const DRAFTS = {};  // what was typed into each tool's form, kept across tool switches
 const JOB_PLAN = {};  // planning job id -> the plan name it writes
@@ -277,6 +278,14 @@ function show(name, args, res) {
     const state = exit === null ? "running" : exit === 0 ? "finished" : `FAILED (exit ${exit})`;
     $("result-line").append(` · ${state}`);
     if (failed) $("result-line").firstChild.className = "bad";
+    const asked = /^\[seam-mcp\] job: clarify (\S+)/m.exec(res.text);
+    const decisions = JOB_DECISIONS[args.job] || (asked && asked[1]);
+    if (exit === 0 && decisions) {
+      $("extra").replaceChildren(el("div", { className: "row", style: "margin-top:10px" }, [
+        el("button", { className: "primary", textContent: `Answer decisions ${decisions}`,
+                       onclick: () => openDecisions(decisions) })]));
+      return;
+    }
     const labelled = /^\[seam-mcp\] job: plan (\S+)/m.exec(res.text);
     const plan = JOB_PLAN[args.job] || (labelled && labelled[1]);
     if (exit === 0 && plan) {
@@ -290,11 +299,14 @@ function show(name, args, res) {
   if (res.isError) return;
   const job = /started job (\S+?):/.exec(res.text);
   if (job && name === "draft_plan") JOB_PLAN[job[1]] = args.name;
+  if (job && name === "clarify") JOB_DECISIONS[job[1]] = args.name;
   if (job && current === name) { watchJob(job[1]); return; }
   if (name === "show_plan") planEditor(args.name, res.text, extra);
   if (name === "inspect") rulingButtons(args.task, extra);
   if (name === "status") taskLinks(res.text, extra);
   if (name === "list_plans") planLinks(res.text, extra);
+  if (name === "show_decisions" && args.name) decisionsEditor(args.name, res.text, extra);
+  if (name === "show_decisions" && !args.name) decisionLinks(res.text, extra);
   if (name === "list_jobs" || (name === "job" && !args.job)) jobLinks(res.text, extra);
 }
 
@@ -368,14 +380,88 @@ function jobLinks(text, extra) {
     .filter(Boolean).slice(0, 30);
   for (const [, id, state, label] of rows) {
     const plan = /^plan (\S+)/.exec(label);
+    const asked = /^clarify (\S+)/.exec(label);
     extra.append(el("div", { className: "row", style: "margin-top:6px" }, [
       el("button", { className: "secondary", textContent: state === "running" ? `Watch ${id}` : `Log ${id}`,
                      onclick: () => watchJob(id) }),
       ...(plan && state === "finished" ? [el("button", { className: "secondary",
         textContent: `Open plan ${plan[1]}`,
         onclick: () => { select("show_plan", { name: plan[1] }); openPlan(plan[1]); } })] : []),
+      ...(asked && state === "finished" ? [el("button", { className: "secondary",
+        textContent: `Answer decisions ${asked[1]}`, onclick: () => openDecisions(asked[1]) })] : []),
       el("span", { className: "hint", textContent: ` ${state} · ${label}` })]));
   }
+}
+
+async function openDecisions(name) {
+  select("show_decisions", { name });
+  show("show_decisions", { name }, await call("show_decisions", { name }));
+}
+
+function decisionLinks(text, extra) {
+  const names = (/^decisions: (.*)$/.exec(text) || [, ""])[1].split(", ")
+    .filter((n) => /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(n));
+  if (!names.length) return;
+  extra.append(el("div", { className: "row", style: "margin-top:10px" }, ["Open:",
+    ...names.map((n) => el("button", { className: "secondary", textContent: n,
+                                       onclick: () => openDecisions(n) }))]));
+}
+
+// Answer the clarifier's questions: one radio per option, or your own words. An
+// unanswered question takes its recommended default when the plan is drafted.
+function decisionsEditor(name, text, extra) {
+  let data;
+  try { data = JSON.parse(text); } catch { return; }
+  $("out").textContent = data.goal_text;  // the raw JSON is below, as a form
+  const reads = [];
+  extra.append(el("h3", { textContent: `Decisions: ${name}`, style: "margin:14px 0 6px" }));
+  for (const d of data.decisions || []) {
+    const group = `dec-${d.key}`;
+    const isOption = d.options.includes(d.answer);
+    const own = el("input", { type: "text", placeholder: "your own answer",
+                              value: d.answer && !isOption ? d.answer : "" });
+    const radios = d.options.map((o) => el("input", { type: "radio", name: group, value: o,
+                                                    checked: d.answer === o }));
+    const ownRadio = el("input", { type: "radio", name: group, value: "",
+                                   checked: !!d.answer && !isOption });
+    own.oninput = () => { ownRadio.checked = own.value.trim() !== ""; };
+    const box = el("div", { className: "field", style: "border-top:1px solid var(--line);padding-top:8px" }, [
+      el("label", {}, [d.question, el("span", { className: "hint",
+        textContent: ` — recommended: ${d.recommended} (${d.why})` })]),
+      ...d.options.map((o, i) => el("div", {}, [el("label", { style: "font-weight:400" },
+        [radios[i], ` ${o}${o === d.recommended ? " (recommended)" : ""}`])])),
+      el("div", { className: "row" }, [el("label", { style: "font-weight:400" }, [ownRadio, " other:"]), own]),
+    ]);
+    extra.append(box);
+    reads.push(() => {
+      const picked = [...radios, ownRadio].find((r) => r.checked);
+      if (!picked) return [d.key, null];
+      return [d.key, picked === ownRadio ? (own.value.trim() || null) : picked.value];
+    });
+  }
+  if (!(data.decisions || []).length) {
+    extra.append(el("p", { className: "desc", textContent: "Nothing material is open: plan directly." }));
+  }
+  if ((data.findings || []).length) {
+    extra.append(el("h3", { textContent: "Found in the repository", style: "margin:14px 0 6px" }),
+      el("ul", {}, data.findings.map((f) => el("li", { textContent: f }))));
+  }
+  const save = el("button", { className: "primary", textContent: "Save answers" });
+  save.onclick = async () => {
+    save.disabled = true;
+    try {
+      const res = await call("answer_decisions", { name, answers: Object.fromEntries(reads.map((r) => r())) });
+      const note = el("span", { className: "hint", textContent: " " + res.text });
+      if (res.isError) note.style.color = "var(--err)";
+      save.parentNode.append(note);
+    } finally { save.disabled = false; }
+  };
+  const draft = el("button", { className: "secondary", textContent: "Draft plan from these…",
+    onclick: async () => {
+      await call("answer_decisions", { name, answers: Object.fromEntries(reads.map((r) => r())) });
+      select("draft_plan", { name: `${name}_plan`, decisions: name });
+    } });
+  extra.append(el("div", { className: "row", style: "margin-top:10px" }, [save, draft]));
 }
 
 function planLinks(text, extra) {

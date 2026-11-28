@@ -83,7 +83,8 @@ def test_tools_are_listed_with_schemas_and_hints(cfg):
     tools = M.handle(cfg, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
     by = {t["name"]: t for t in tools}
     assert set(by) == {"status", "inspect", "resolve", "rework", "rereview", "cancel", "amend",
-                       "draft_plan", "list_plans", "list_jobs",
+                       "draft_plan", "list_plans", "list_jobs", "clarify",
+                       "show_decisions", "answer_decisions",
                        "save_plan", "show_plan", "run", "job"}
     assert by["status"]["annotations"]["readOnlyHint"] is True
     assert by["list_plans"]["annotations"]["readOnlyHint"] is True
@@ -380,3 +381,61 @@ def test_list_jobs_says_what_each_job_is_and_how_it_ended(cfg, fake_jobs, monkey
     assert "FAILED exit 1" in lines[2] and lines[2].endswith("plan d1")
     assert call(cfg, "job")[0] == text  # `job` without an id lists the same
     assert call(cfg, "job", job=plan_job)[0].startswith(f"job {plan_job}: finished, exit 1")
+
+
+RACING = {"decisions": [
+    {"key": "dimension", "question": "2D or 3D?", "options": ["2D", "3D"],
+     "recommended": "2D", "why": "simpler"},
+    {"key": "network", "question": "Offline or online?", "options": ["offline", "online"],
+     "recommended": "offline", "why": "no server"}], "findings": []}
+
+
+def _saved_decisions(cfg, name="race"):
+    from seam_merge.coordinator.clarify import clarification_from_dict, decisions_to_json
+    cfg.decisions.mkdir(parents=True, exist_ok=True)
+    path = cfg.decisions / f"{name}.json"
+    path.write_text(decisions_to_json(clarification_from_dict(RACING), "make a racing game"))
+    return path
+
+
+def test_clarify_starts_a_job_that_writes_into_the_decisions_dir(cfg, fake_jobs):
+    text, failed = call(cfg, "clarify", goal="make a racing game", name="race", budget_usd=1)
+    assert not failed and "show_decisions" in text
+    flags = dict(zip(fake_jobs[0][2::2], fake_jobs[0][3::2], strict=False))
+    assert fake_jobs[0][1] == "clarify" and flags["--out"] == str(cfg.decisions / "race.json")
+    assert flags["--goal"] == "make a racing game" and flags["--budget-usd"] == "1.0"
+    _saved_decisions(cfg)
+    text, failed = call(cfg, "clarify", goal="g", name="race", budget_usd=1)
+    assert failed and "exist" in text
+    assert call(cfg, "clarify", goal="g", name="x", budget_usd=99)[1]  # over the cap
+
+
+def test_decisions_are_shown_answered_and_validated(cfg):
+    assert call(cfg, "show_decisions")[0].startswith("decisions: none")
+    _saved_decisions(cfg)
+    assert call(cfg, "show_decisions")[0] == "decisions: race"
+    text, failed = call(cfg, "answer_decisions", name="race", answers={"dimension": "3D"})
+    assert not failed and "still on the recommended default: ['network']" in text
+    data = json.loads(call(cfg, "show_decisions", name="race")[0])
+    assert [d["answer"] for d in data["decisions"]] == ["3D", None]
+    call(cfg, "answer_decisions", name="race", answers={"dimension": None})
+    data = json.loads(call(cfg, "show_decisions", name="race")[0])
+    assert data["decisions"][0]["answer"] is None
+    for bad, why in [({"speed": "fast"}, "no such decision"), ({"dimension": 3}, "text or null")]:
+        text, failed = call(cfg, "answer_decisions", name="race", answers=bad)
+        assert failed and why in text, text
+    assert call(cfg, "answer_decisions", name="nope", answers={})[1]
+
+
+def test_draft_plan_plans_to_saved_decisions(cfg, fake_jobs):
+    path = _saved_decisions(cfg)
+    text, failed = call(cfg, "draft_plan", name="race_plan", decisions="race", budget_usd=1)
+    assert not failed, text
+    argv = fake_jobs[0]
+    assert argv[argv.index("--decisions") + 1] == str(path) and "--goal" not in argv
+    assert call(cfg, "draft_plan", name="p2", decisions="missing", budget_usd=1)[1]
+    text, failed = call(cfg, "draft_plan", name="p3", budget_usd=1)
+    assert failed and "goal is required" in text
+    path.write_text("{")  # a broken file fails now, not inside the job
+    text, failed = call(cfg, "draft_plan", name="p4", decisions="race", budget_usd=1)
+    assert failed and "ClarifyError" in text and len(fake_jobs) == 1

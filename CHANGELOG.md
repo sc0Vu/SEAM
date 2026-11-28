@@ -8,6 +8,9 @@
   Answer in the decisions file (an option or your own words); `seam plan --decisions
   d.json` plans to the answers, marks unanswered ones as defaults, and records them
   in the plan. First run: 7 sensible decisions for $0.03.
+- **Clarify over MCP and in seam-ui**: `clarify`, `show_decisions`,
+  `answer_decisions`, and `draft_plan` with `decisions`. The page shows the questions
+  as a form and drafts a plan from your answers.
 - **MCP `list_jobs`**: background jobs newest first, with state (running, finished,
   FAILED exit N), time of last output and what each job is (`plan test3`, `run c1
   on repo, cap $1.00`); `job` without an id returns the same. In `seam-ui`, each row
