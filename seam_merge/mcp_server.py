@@ -9,7 +9,7 @@ dir, the repos it may plan or run on (`--repo`, repeatable), and the most a sing
 or plan may spend (`--max-budget-usd`). A client, or a prompt injected into one,
 cannot point SEAM at other paths or start an uncapped run.
 
-Tools: status, inspect, the human rulings (resolve, rework, rereview, cancel), clarify
+Tools: environment, status, inspect, the human rulings (resolve, rework, rereview, cancel), clarify
 (clarify, show_decisions, answer_decisions), plans (draft, list, save, show), amend
 (change a goal's direction), run, and the background jobs (list_jobs, and job for one
 job's log). `run`, `clarify` and `draft_plan` start `seam` (the CLI) as a background
@@ -29,6 +29,8 @@ import argparse
 import contextlib
 import io
 import json
+import os
+import platform
 import re
 import subprocess
 import sys
@@ -421,6 +423,44 @@ def answer_decisions(cfg: Config, args: dict) -> str:
             + (f"; still on the recommended default: {open_}" if open_ else ""))
 
 
+def _probe(argv: list[str], timeout: float = 15) -> tuple[bool, str]:
+    """Run a version or health command; (succeeded, its first line or the error)."""
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, type(e).__name__
+    text = (proc.stdout or proc.stderr or "").strip()
+    return proc.returncode == 0, text.splitlines()[0] if text else f"exit {proc.returncode}"
+
+
+def environment(cfg: Config, args: dict) -> str:
+    """Where this server's jobs will run, as `key: value` lines: versions, the sandbox
+    (engine up, image present, or UNSAFE host), which credential variable is set (its
+    NAME only; the value never leaves the environment), and the launch limits."""
+    ok, claude = _probe(["claude", "--version"])
+    lines = [
+        f"seam: {__version__}",
+        f"python: {platform.python_version()} on {platform.system()} {platform.machine()}",
+        f"claude code: {claude if ok else 'NOT FOUND (' + claude + ')'}",
+    ]
+    if cfg.unsafe_host:
+        lines.append("sandbox: UNSAFE host (no container: agents and tests run as you)")
+    else:
+        eng = cli.engine(cfg.runtime)
+        up, _ = _probe([eng.exe, "info"])
+        image = up and _probe([eng.exe, "image", "inspect", cli.DEFAULT_IMAGE])[0]
+        state = "running" if up else f"NOT RUNNING ({eng.start_hint})"
+        lines.append(f"sandbox: {eng.name}, {state}; image {cli.DEFAULT_IMAGE} "
+                     + ("present" if image else "MISSING (seam image build)" if up else "unknown"))
+    creds = [k for k in cli.AUTH_ENV if os.environ.get(k)]
+    lines.append("credential: " + (", ".join(creds) + " set" if creds
+                                   else "NONE SET (clarify, draft_plan and run will fail)"))
+    lines += [f"state dir: {cfg.state_dir}",
+              f"repos: {', '.join(str(r) for r in cfg.repos) or 'none'}",
+              f"budget cap per call: ${cfg.max_budget_usd:.2f}"]
+    return "\n".join(lines)
+
+
 def _target(args: dict) -> str:
     target = args.get("target", "main")
     if not isinstance(target, str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$", target):
@@ -515,6 +555,10 @@ TARGET = {"target": {"type": "string", "description": "branch SEAM merges into",
                      "default": "main"}}
 
 TOOLS = [
+    Tool("environment", "Where jobs run: seam, Python and Claude Code versions; the "
+         "sandbox (engine running, image present, or UNSAFE host); which credential "
+         "variable is set (name only); state dir, repos and budget cap.",
+         {"properties": {}}, environment, read_only=True),
     Tool("status", "Task states, merge queue, cost, escalations, and the rulings that "
          "apply to each escalated task.", {"properties": {}}, status, read_only=True),
     Tool("inspect", "One task: branch, diff, every agent run with cost and notes.",

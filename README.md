@@ -200,7 +200,8 @@ and the trailers say which worker ran them: `git log --grep 'SEAM-Worker: backen
 
 ## Use it from Claude Code or Claude Desktop (MCP)
 
-`seam-mcp` exposes SEAM as MCP tools: `status`, `inspect`, the rulings
+`seam-mcp` exposes SEAM as MCP tools: `environment` (versions, sandbox, credential
+name, limits), `status`, `inspect`, the rulings
 (`resolve`, `rework`, `rereview`, `cancel`), clarify (`clarify`, `show_decisions`,
 `answer_decisions`), plans (`list_plans`, `draft_plan`, `save_plan`, `show_plan`),
 `amend`, `run`, and the background jobs (`list_jobs`, and `job` for one job's log).
@@ -225,7 +226,9 @@ and drives it over stdio, as an MCP client would. It has a form for every tool, 
 editor (show a plan, edit it by hand or have Claude revise it in place, validate and
 save, then run it), a decisions form (answer what `clarify` asked, then draft a plan
 from the answers), ruling buttons on
-`inspect`, auto-refreshing `status` and `job`, and a call history. It asks before any
+`inspect`, auto-refreshing `status` and `job`, a call history, and a setup bar
+(seam, Claude Code and Python versions, the sandbox and whether it is up, which
+credential is set; anything missing, and unsafe-host mode, in red). It asks before any
 call that spends or rules.
 
 ```sh

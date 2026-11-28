@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **MCP `environment`, and a setup bar in seam-ui**: seam, Python and Claude Code
+  versions, the sandbox (engine running, image present, or UNSAFE host), which
+  credential variable is set (name only), and the launch limits. The page shows
+  anything missing, and unsafe-host mode, in red.
 - **`seam clarify`**: before planning, the planner lists what a goal leaves open
   (for "make a car racing game": 2D or 3D, platform, offline or online, first-version
   scope, ...) with a recommended default and why, plus facts it read from the repo.

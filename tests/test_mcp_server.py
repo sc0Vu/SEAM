@@ -82,7 +82,8 @@ def test_notifications_get_no_reply_and_unknown_methods_an_error(cfg):
 def test_tools_are_listed_with_schemas_and_hints(cfg):
     tools = M.handle(cfg, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
     by = {t["name"]: t for t in tools}
-    assert set(by) == {"status", "inspect", "resolve", "rework", "rereview", "cancel", "amend",
+    assert set(by) == {"environment", "status", "inspect", "resolve", "rework", "rereview",
+                       "cancel", "amend",
                        "draft_plan", "list_plans", "list_jobs", "clarify",
                        "show_decisions", "answer_decisions",
                        "save_plan", "show_plan", "run", "job"}
@@ -439,3 +440,36 @@ def test_draft_plan_plans_to_saved_decisions(cfg, fake_jobs):
     path.write_text("{")  # a broken file fails now, not inside the job
     text, failed = call(cfg, "draft_plan", name="p4", decisions="race", budget_usd=1)
     assert failed and "ClarifyError" in text and len(fake_jobs) == 1
+
+
+def test_environment_reports_where_jobs_run_without_the_credential(cfg, monkeypatch):
+    def fake_run(argv, **kw):
+        out = {"claude": "2.1.332 (Claude Code)", "info": "ok"}.get(
+            argv[0] if argv[0] == "claude" else argv[1], "")
+        code = 1 if argv[1:3] == ["image", "inspect"] else 0
+        return M.subprocess.CompletedProcess(argv, code, out, "no such image")
+    monkeypatch.setattr(M.subprocess, "run", fake_run)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-secret-value")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("SEAM_CONTAINER_RUNTIME", raising=False)
+    text, failed = call(cfg, "environment")
+    assert not failed
+    info = dict(line.split(": ", 1) for line in text.splitlines())
+    assert info["seam"] == M.__version__ and info["claude code"] == "2.1.332 (Claude Code)"
+    assert info["sandbox"].startswith("docker, running; image seam-sandbox MISSING")
+    assert info["credential"] == "CLAUDE_CODE_OAUTH_TOKEN set"
+    assert "sk-secret-value" not in text
+    assert info["budget cap per call"] == "$3.00"
+    host = M.Config(cfg.state_dir, cfg.repos, 3, unsafe_host=True)
+    assert "sandbox: UNSAFE host" in call(host, "environment")[0]
+
+
+def test_environment_says_what_is_missing(cfg, monkeypatch):
+    def missing(argv, **kw):
+        raise FileNotFoundError(argv[0])
+    monkeypatch.setattr(M.subprocess, "run", missing)
+    for k in M.cli.AUTH_ENV:
+        monkeypatch.delenv(k, raising=False)
+    text = call(cfg, "environment")[0]
+    assert "claude code: NOT FOUND (FileNotFoundError)" in text
+    assert "NOT RUNNING" in text and "credential: NONE SET" in text

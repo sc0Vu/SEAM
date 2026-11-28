@@ -1096,7 +1096,9 @@ exposes the CLI as MCP tools over stdio, so any MCP client can read state and ru
 escalations: Claude Code, Claude Desktop, or either one used remotely through its own
 remote access. SEAM itself opens no port, so it adds no network attack surface.
 
-**Tools.** `status`, `inspect`, `list_plans`, `show_plan`, `list_jobs` and `job` read
+**Tools.** `environment` (seam, Python and Claude Code versions; the sandbox: engine
+running and image present, or UNSAFE host; which credential variable is set, by name
+only; state dir, repos, budget cap), `status`, `inspect`, `list_plans`, `show_plan`, `list_jobs` and `job` read
 only. Each job's log starts with `[seam-mcp] job: <label>` (e.g. `plan test3
 (revision in place)`, `run c1 on repo, cap $1.00`); `list_jobs` shows it with the
 job's state, newest first. A job id is its start second, made unique with a `-n`

@@ -24,6 +24,11 @@ header { display: flex; align-items: baseline; gap: 12px; padding: 12px 20px;
   border-bottom: 1px solid var(--line); background: var(--panel); }
 header h1 { font-size: 16px; margin: 0; }
 header .meta { color: var(--muted); font-size: 12px; }
+.envbar { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 6px 20px; font-size: 12px;
+  color: var(--muted); border-bottom: 1px solid var(--line); background: var(--panel); }
+.envbar:empty { display: none; }
+.envbar .bad { color: var(--err); font-weight: 600; }
+.envbar .badge { background: var(--err-bg); color: var(--err); padding: 1px 8px; border-radius: 10px; font-weight: 600; }
 .layout { display: grid; grid-template-columns: 210px 1fr; min-height: calc(100vh - 49px); }
 nav { border-right: 1px solid var(--line); padding: 12px 8px; background: var(--panel); }
 nav h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
@@ -75,6 +80,7 @@ pre.out.error { background: var(--err-bg); color: var(--err); }
 </head>
 <body>
 <header><h1>SEAM Console</h1><span class="meta" id="meta">connecting…</span></header>
+<div id="env" class="envbar"></div>
 <div class="layout">
   <nav id="nav"></nav>
   <main>
@@ -94,7 +100,7 @@ pre.out.error { background: var(--err-bg); color: var(--err); }
 // diffs, notes and plans are agent-written text.
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get("token") || "";
 const GROUPS = [
-  ["Observe", ["status", "list_jobs", "job", "inspect"]],
+  ["Observe", ["status", "list_jobs", "job", "inspect", "environment"]],
   ["Plan", ["list_plans", "clarify", "show_decisions", "draft_plan", "show_plan", "save_plan"]],
   ["Execute", ["run", "amend"]],
   ["Rulings", ["resolve", "rework", "rereview", "cancel"]],
@@ -483,6 +489,22 @@ function taskLinks(text, extra) {
                                       onclick: () => { select("inspect", { task: id }); } }))]));
 }
 
+// The setup bar: where jobs run, from the server's `environment` tool. Anything
+// missing or unsafe is shown in red, so it is seen before a job fails on it.
+async function showEnv() {
+  const res = await api("/api/call", { name: "environment", arguments: {} }).catch(() => null);
+  if (!res || res.isError) return;
+  const bar = $("env"); bar.replaceChildren();
+  const info = Object.fromEntries(res.text.split("\n").map((l) => l.split(/: (.*)/s).slice(0, 2)));
+  if ((info.sandbox || "").startsWith("UNSAFE")) bar.append(el("span", { className: "badge", textContent: "UNSAFE HOST" }));
+  for (const key of ["seam", "claude code", "python", "sandbox", "credential", "budget cap per call"]) {
+    if (!(key in info)) continue;
+    const bad = /NOT FOUND|NOT RUNNING|MISSING|NONE SET|UNSAFE/.test(info[key]);
+    bar.append(el("span", { className: bad ? "bad" : "", textContent: `${key}: ${info[key]}` }));
+  }
+  bar.title = res.text;  // state dir and repos on hover
+}
+
 (async () => {
   if (!TOKEN) { $("fatal").append(el("div", { className: "banner err",
     textContent: "No token in the URL. Open the exact URL seam-ui printed." })); return; }
@@ -492,6 +514,7 @@ function taskLinks(text, extra) {
     const info = server.serverInfo || {};
     $("meta").textContent = `${info.name || "seam-mcp"} ${info.version || ""} · MCP ${server.protocolVersion} · ${tools.length} tools`;
     buildNav(); select("status");
+    if (TOOLS.environment) showEnv();
   } catch (e) {
     $("meta").textContent = "disconnected";
     $("fatal").append(el("div", { className: "banner err", textContent: String(e.message || e) }));
