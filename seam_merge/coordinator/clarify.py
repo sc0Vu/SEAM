@@ -67,6 +67,7 @@ class Clarification:
 
     decisions: tuple[Decision, ...]
     findings: tuple[str, ...] = ()
+    stack: tuple[str, ...] = ()  # the human's fixed environment and versions
     cost_usd: float = 0.0
     usage: Usage | None = field(default=None, compare=False)
 
@@ -124,13 +125,46 @@ def clarification_from_dict(data: dict, cost_usd: float = 0.0,
     if not isinstance(findings, list):
         raise ClarifyError("findings must be a list")
     return Clarification(decisions, tuple(_text(f, "a finding") for f in findings),
-                         cost_usd, usage)
+                         cost_usd=cost_usd, usage=usage)
 
 
-def decisions_to_json(clarification: Clarification, goal_text: str) -> str:
-    """The decisions file the human answers: each decision with `answer: null`."""
+def parse_stack(text: str | None) -> tuple[str, ...]:
+    """The target's fixed environment and versions, as items: one per line, or
+    separated by `;` or `, `, but never inside brackets, so a range like
+    `>=3.11,<3.13` and `desktop (Windows, macOS)` each stay one item."""
+    if not text:
+        return ()
+    items, cur, depth = [], [], 0
+    for i, ch in enumerate(text):
+        depth += (ch in "([{") - (ch in ")]}")
+        depth = max(depth, 0)
+        comma_split = ch == "," and i + 1 < len(text) and text[i + 1].isspace()
+        if depth == 0 and (ch in "\n;" or comma_split):
+            items.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    items.append("".join(cur))
+    return tuple(i.strip() for i in items if i.strip())
+
+
+def with_stack(goal: str, stack: tuple[str, ...]) -> str:
+    """`goal` followed by the fixed stack, phrased as settled: the clarifier must not
+    ask about it and the planner must build with exactly it."""
+    if not stack:
+        return goal.strip()
+    return (goal.strip() + "\n\nEnvironment and versions (fixed by the human: build "
+            "with exactly these; do not ask about or change them):\n"
+            + "\n".join(f"- {s}" for s in stack))
+
+
+def decisions_to_json(clarification: Clarification, goal_text: str,
+                      stack: tuple[str, ...] = ()) -> str:
+    """The decisions file the human answers: each decision with `answer: null`, and
+    the fixed `stack` it was clarified under."""
     return json.dumps({
         "goal_text": goal_text,
+        "stack": list(stack),
         "decisions": [{"key": d.key, "question": d.question, "options": list(d.options),
                        "recommended": d.recommended, "why": d.why, "answer": d.answer}
                       for d in clarification.decisions],
@@ -159,13 +193,18 @@ def load_decisions(path: str | Path) -> tuple[str, Clarification]:
     findings = data.get("findings") or []
     if not isinstance(findings, list):
         raise ClarifyError(f"{path}: findings must be a list")
-    return goal_text, Clarification(decisions, tuple(_text(f, "a finding") for f in findings))
+    stack = data.get("stack") or []
+    if not isinstance(stack, list):
+        raise ClarifyError(f"{path}: stack must be a list")
+    return goal_text, Clarification(decisions, tuple(_text(f, "a finding") for f in findings),
+                                    tuple(_text(s, "a stack item") for s in stack))
 
 
 def decided_goal(goal_text: str, clarification: Clarification) -> str:
-    """The goal the planner gets: the prose goal, then every decision as settled
-    (marking the ones that took the recommended default), then the findings."""
-    parts = [goal_text.strip()]
+    """The goal the planner gets: the prose goal and the fixed stack, then every
+    decision as settled (marking the ones that took the recommended default), then
+    the findings."""
+    parts = [with_stack(goal_text, clarification.stack)]
     if clarification.decisions:
         lines = []
         for d in clarification.decisions:

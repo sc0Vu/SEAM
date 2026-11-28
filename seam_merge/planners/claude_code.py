@@ -228,7 +228,7 @@ class ClaudeCodePlanner:
 
 
 def plan_to_json(draft: PlanDraft, goal_text: str, decisions: list[dict] | None = None,
-                 **checks: list) -> str:
+                 stack: tuple[str, ...] = (), **checks: list) -> str:
     """The draft as a plan file `load_plan` reads back, with the goal text, the
     planner's notes, the decisions it was planned to (`clarify.decisions_record`), and
     the plan checks (each a list of findings, e.g. `claim_check`, `unprobed_claims`,
@@ -237,6 +237,8 @@ def plan_to_json(draft: PlanDraft, goal_text: str, decisions: list[dict] | None 
            "planner_notes": draft.notes, "tasks": draft.plan.tasks}
     if decisions:
         out["decisions"] = decisions
+    if stack:
+        out["stack"] = list(stack)
     for name, findings in checks.items():
         out[name] = [vars(f) for f in findings]
     return json.dumps(out, indent=2) + "\n"
@@ -279,7 +281,8 @@ Return:
   2 to 4 options, recommended (exactly one of the options), and why (one sentence:
   why that default fits this goal and this repository). Order by impact. At most
   {max_decisions}. Do NOT ask anything the repository or a quick read answers, and do
-  not ask about implementation details the planner can decide.
+  not ask about implementation details the planner can decide. Anything the goal
+  fixes under "Environment and versions" is decided: never ask about it.
 - findings: facts you settled by reading the repository that the plan should rely on
   (language, frameworks, test runner, existing modules and their interfaces), one
   sentence each. For an empty repository, say so.

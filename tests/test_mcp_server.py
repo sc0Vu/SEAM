@@ -473,3 +473,14 @@ def test_environment_says_what_is_missing(cfg, monkeypatch):
     text = call(cfg, "environment")[0]
     assert "claude code: NOT FOUND (FileNotFoundError)" in text
     assert "NOT RUNNING" in text and "credential: NONE SET" in text
+
+
+def test_stack_is_passed_to_clarify_and_draft_plan_jobs(cfg, fake_jobs):
+    call(cfg, "clarify", goal="g", name="r", budget_usd=1, stack="Python 3.12; pygame 2.6")
+    argv = fake_jobs[0]
+    assert argv[argv.index("--stack") + 1] == "Python 3.12; pygame 2.6"
+    call(cfg, "draft_plan", goal="g", name="p", budget_usd=1, stack="Node 22")
+    assert fake_jobs[1][fake_jobs[1].index("--stack") + 1] == "Node 22"
+    call(cfg, "draft_plan", goal="g", name="p2", budget_usd=1, stack="  ")
+    assert "--stack" not in fake_jobs[2]
+    assert call(cfg, "draft_plan", goal="g", name="p3", budget_usd=1, stack=["x"])[1]

@@ -186,11 +186,12 @@ def test_a_bad_decisions_file_fails_before_anything_is_spent(tmp_path, capsys, m
 def test_plan_goal_combines_decisions_and_an_extra_goal(tmp_path):
     path = tmp_path / "d.json"
     path.write_text(decisions_to_json(clarification_from_dict(RACING), "make a racing game"))
-    ns = cli.argparse.Namespace(decisions=str(path), goal="keep it small")
-    goal, record = cli.plan_goal(ns)
+    ns = cli.argparse.Namespace(decisions=str(path), goal="keep it small", stack=None)
+    goal, record, stack = cli.plan_goal(ns)
     assert goal.startswith("make a racing game\n\nAlso: keep it small\n\nDecisions")
-    assert [r["key"] for r in record] == ["dimension", "network"]
-    assert cli.plan_goal(cli.argparse.Namespace(decisions=None, goal="g")) == ("g", None)
+    assert [r["key"] for r in record] == ["dimension", "network"] and stack == ()
+    assert cli.plan_goal(cli.argparse.Namespace(decisions=None, goal="g", stack=None)) == \
+        ("g", None, ())
 
 
 def test_clarify_refuses_an_existing_out_file(tmp_path, capsys):
@@ -200,3 +201,47 @@ def test_clarify_refuses_an_existing_out_file(tmp_path, capsys):
     assert cli.main(["clarify", "--repo", str(repo), "--goal", "g", "--out", str(out),
                      "--state-dir", str(tmp_path / "s")]) == 1
     assert "exists" in capsys.readouterr().err
+
+
+# -- the fixed stack (environment and versions) ---------------------------------------
+
+def test_stack_items_split_on_lines_semicolons_and_comma_space():
+    from seam_merge.coordinator.clarify import parse_stack
+    assert parse_stack("Python 3.12; pygame 2.6, numpy>=1.26,<2\n  Node 22 ") == (
+        "Python 3.12", "pygame 2.6", "numpy>=1.26,<2", "Node 22")
+    assert parse_stack("") == parse_stack(None) == ()
+    assert parse_stack("pygame 2.6, desktop (Windows, macOS, Linux)") == (
+        "pygame 2.6", "desktop (Windows, macOS, Linux)")
+
+
+def test_stack_reaches_the_goal_as_fixed_and_is_recorded(tmp_path):
+    from seam_merge.coordinator.clarify import with_stack
+    goal = with_stack("make a racing game", ("Python 3.12", "pygame 2.6"))
+    assert "fixed by the human" in goal and "- Python 3.12\n- pygame 2.6" in goal
+    assert with_stack("g", ()) == "g"
+    # clarified under a stack: the file keeps it, and planning from it uses it
+    path = tmp_path / "d.json"
+    path.write_text(decisions_to_json(clarification_from_dict(RACING), "make a racing game",
+                                      ("Python 3.12", "pygame 2.6")))
+    assert json.loads(path.read_text())["stack"] == ["Python 3.12", "pygame 2.6"]
+    goal, _, stack = cli.plan_goal(cli.argparse.Namespace(decisions=str(path), goal=None,
+                                                          stack=None))
+    assert stack == ("Python 3.12", "pygame 2.6") and "- pygame 2.6" in goal
+    # --stack replaces the file's
+    goal, _, stack = cli.plan_goal(cli.argparse.Namespace(decisions=str(path), goal=None,
+                                                          stack="Python 3.13"))
+    assert stack == ("Python 3.13",) and "pygame" not in goal
+    goal, _, stack = cli.plan_goal(cli.argparse.Namespace(decisions=None, goal="g",
+                                                          stack="Node 22"))
+    assert goal == with_stack("g", ("Node 22",)) and stack == ("Node 22",)
+
+
+def test_the_plan_file_records_the_stack():
+    from seam_merge.coordinator.lead import plan_from_dict
+    from seam_merge.coordinator.planner import PlanDraft
+    data = json.loads(plan_to_json(PlanDraft(plan_from_dict(DRAFT)), "g", None, ("Node 22",)))
+    assert data["stack"] == ["Node 22"]
+
+
+def test_the_clarifier_is_told_not_to_ask_about_the_stack():
+    assert "never ask about it" in ClaudeCodeClarifier(FakeSandbox("")).command("g")

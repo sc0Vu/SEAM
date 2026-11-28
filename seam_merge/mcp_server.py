@@ -337,6 +337,7 @@ def draft_plan(cfg: Config, args: dict) -> str:
             "--target", _target(args), *cfg.sandbox_args()]
     if goal is not None:
         argv += ["--goal", goal]
+    argv += _stack(args)
     if decided is not None:
         load_decisions(decided)  # a ClarifyError (a SeamError) now, not in the job
         argv += ["--decisions", str(decided)]
@@ -358,6 +359,20 @@ def draft_plan(cfg: Config, args: dict) -> str:
             f"when done, read it with show_plan name={name!r}, then `run` it.")
 
 
+def _stack(args: dict) -> list[str]:
+    """`--stack` for a job, from the optional `stack` argument (plain text)."""
+    stack = args.get("stack")
+    if stack is None or (isinstance(stack, str) and not stack.strip()):
+        return []
+    if not isinstance(stack, str):
+        raise ToolError("stack must be text, e.g. 'Python 3.12; pygame 2.6'")
+    return ["--stack", stack]
+
+
+STACK = {"stack": {"type": "string", "description": "the target's fixed environment and "
+                   "versions, e.g. 'Python 3.12; pygame 2.6' (optional)"}}
+
+
 def _decisions_path(cfg: Config, name: str) -> Path:
     return cfg.decisions / f"{name}.json"
 
@@ -374,7 +389,7 @@ def clarify(cfg: Config, args: dict) -> str:
     cfg.decisions.mkdir(parents=True, exist_ok=True)
     argv = ["clarify", "--state-dir", str(cfg.state_dir), "--repo", str(repo),
             "--goal", goal, "--out", str(out), "--budget-usd", str(budget),
-            "--target", _target(args), *cfg.sandbox_args()]
+            "--target", _target(args), *cfg.sandbox_args(), *_stack(args)]
     job = _start_job(cfg, "clarify", argv, f"clarify {name}")
     return (f"started job {job}: clarifying (cap ${budget:.2f}). When done, read the "
             f"questions with show_decisions name={name!r}, answer them with "
@@ -585,7 +600,7 @@ TOOLS = [
          "with decisions=name.",
          {"properties": {**REPO, "goal": {"type": "string"},
                          "name": {"type": "string", "description": "decisions name"},
-                         **BUDGET, **TARGET},
+                         **STACK, **BUDGET, **TARGET},
           "required": ["goal", "name", "budget_usd"]}, clarify),
     Tool("show_decisions", "Read saved decisions (questions, options, recommended "
          "default, current answer); without `name`, list them.",
@@ -608,7 +623,7 @@ TOOLS = [
                          "name": {"type": "string", "description": "plan name"},
                          "base": {"type": "string",
                                   "description": "a saved plan to revise (optional)"},
-                         **BUDGET, **TARGET},
+                         **STACK, **BUDGET, **TARGET},
           "required": ["name", "budget_usd"]}, draft_plan),
     Tool("amend", "Change direction: replace goal `from_goal` with a saved plan. "
          "Cancels the old goal's unstarted tasks (and, with cancel_in_flight, its started "

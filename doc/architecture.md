@@ -1254,6 +1254,15 @@ goal ─▶ CLARIFY ─▶ SPEC (elephant) ─▶ PLAN ─▶ GOLDFISH REVIEW �
    `draft_plan` call, not the job. seam-ui shows the decisions as a form (a radio per
    option, "other" for your own words, the recommendation and its reason, the
    findings) and offers to draft a plan from them.
+
+   *Fixed stack* (`--stack`, MCP `stack`, a seam-ui field): the target's environment
+   and versions as the human fixes them ("Python 3.12; pygame 2.6; desktop (Windows,
+   macOS, Linux)"; items split on newlines, `;` or `, ` outside brackets). It is
+   appended to the goal as settled, so the clarifier does not ask about it and the
+   planner builds to it; the decisions file and the plan record it, and `plan
+   --stack` replaces a decisions file's. SEAM does not install it: the sandbox image
+   must provide it (§9), or the run uses `--unsafe-host`. Checked once (2026-11-29):
+   with that stack the clarifier dropped its platform question and asked 7 others.
 2. **Spec (elephant).** Goal + answers → `spec.md`: what the product does, the
    shared interfaces (the frozen contract of invariant 7), and non-goals. Claims about
    existing behavior keep their claim probes (§12). Each plan task's `spec_ref`

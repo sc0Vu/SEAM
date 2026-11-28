@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`--stack`** on `clarify` and `plan` (and MCP/seam-ui): fix the target's
+  environment and versions, e.g. `"Python 3.12; pygame 2.6"`. The clarifier does not
+  ask about it, the planner builds to it, and the plan records it. The sandbox image
+  must provide it.
 - **MCP `environment`, and a setup bar in seam-ui**: seam, Python and Claude Code
   versions, the sandbox (engine running, image present, or UNSAFE host), which
   credential variable is set (name only), and the launch limits. The page shows

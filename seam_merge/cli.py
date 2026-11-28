@@ -7,6 +7,7 @@ The only place that prints or exits; everything below raises typed exceptions.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import shutil
@@ -24,6 +25,8 @@ from seam_merge.coordinator.clarify import (
     decisions_record,
     decisions_to_json,
     load_decisions,
+    parse_stack,
+    with_stack,
 )
 from seam_merge.coordinator.lead import Budget, Lead, Plan, PlanError, goal_budget, load_plan
 from seam_merge.coordinator.plan_checks import check_test_cmds, plan_changes
@@ -75,6 +78,8 @@ EOF"""
 
 
 DEFAULT_SUITE_CMD = "python -m pytest -q"
+STACK_HELP = ("the target's fixed environment and versions, e.g. 'Python 3.12; pygame 2.6' "
+              "(items split on newlines, ';' or ', '); not asked about, planned to")
 
 
 class PreflightError(SeamError):
@@ -232,7 +237,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
     if out.exists() and not in_place:
         raise PreflightError(f"{out} exists; pick another --out (or revise it in place "
                              "with --base and --out both set to it)")
-    goal, decided = plan_goal(args)
+    goal, decided, stack = plan_goal(args)
     base, goal_text, trimmed = None, goal, None
     if args.base:
         full, goal_text = base_plan(Path(args.base), goal)
@@ -263,7 +268,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
     changes = plan_changes(base.tasks, draft.plan.tasks) if base else []
     checks = {"plan_changes": changes,
               "base_progress": trimmed.merged + trimmed.escalated} if base else {}
-    kept = write_plan(out, plan_to_json(draft, goal_text, decided, claim_check=claims,
+    kept = write_plan(out, plan_to_json(draft, goal_text, decided, stack, claim_check=claims,
                                         unprobed_claims=unprobed, test_cmd_gaps=gaps,
                                         **checks), in_place)
     if kept:
@@ -286,19 +291,24 @@ def cmd_plan(args: argparse.Namespace) -> None:
     print(f"review it, then: seam run --repo {args.repo} --plan {out} ...")
 
 
-def plan_goal(args: argparse.Namespace) -> tuple[str, list[dict] | None]:
-    """The goal `seam plan` gives the planner, and the decisions it records. With
-    `--decisions` (a file `seam clarify` wrote, answered or not) the goal is that file's
-    goal text plus every decision as settled (`clarify.decided_goal`); a `--goal` given
-    as well is added as a further instruction. Checked before anything is spent."""
+def plan_goal(args: argparse.Namespace) -> tuple[str, list[dict] | None, tuple[str, ...]]:
+    """The goal `seam plan` gives the planner, the decisions it records, and the fixed
+    stack. With `--decisions` (a file `seam clarify` wrote, answered or not) the goal
+    is that file's goal text plus every decision as settled (`clarify.decided_goal`);
+    a `--goal` given as well is added as a further instruction. `--stack` fixes the
+    target's environment and versions, replacing the decisions file's. Checked before
+    anything is spent."""
+    stack = parse_stack(getattr(args, "stack", None))
     if not args.decisions:
         if not args.goal:
             raise PreflightError("give --goal, or --decisions with a file from `seam clarify`")
-        return args.goal, None
+        return with_stack(args.goal, stack), None, stack
     goal_text, clar = load_decisions(args.decisions)
+    if stack:
+        clar = dataclasses.replace(clar, stack=stack)
     if args.goal:
         goal_text = f"{goal_text}\n\nAlso: {args.goal.strip()}"
-    return decided_goal(goal_text, clar), decisions_record(clar)
+    return decided_goal(goal_text, clar), decisions_record(clar), clar.stack
 
 
 def cmd_clarify(args: argparse.Namespace) -> None:
@@ -309,6 +319,7 @@ def cmd_clarify(args: argparse.Namespace) -> None:
     out = Path(args.out)
     if out.exists():
         raise PreflightError(f"{out} exists; pick another --out")
+    stack = parse_stack(args.stack)
     credential = select_credential()
     preflight_sandbox(args, sandbox_for(args))
     scratch = args.state_dir / "tmp"
@@ -321,9 +332,9 @@ def cmd_clarify(args: argparse.Namespace) -> None:
             clarifier = ClaudeCodeClarifier(box, model=args.model,
                                             max_budget_usd=args.budget_usd)
             print(f"clarifying on {args.repo}@{args.target} (cap ${args.budget_usd:.2f})")
-            clar = clarifier.clarify(args.goal, Path(d))
+            clar = clarifier.clarify(with_stack(args.goal, stack), Path(d))
     _report_proxy(proxy)
-    out.write_text(decisions_to_json(clar, args.goal))
+    out.write_text(decisions_to_json(clar, args.goal, stack))
     for f in clar.findings:
         print(f"  found: {f}")
     if not clar.decisions:
@@ -707,6 +718,7 @@ def parser() -> argparse.ArgumentParser:
     cl.add_argument("--repo", required=True, type=lambda s: Path(s).expanduser().resolve())
     cl.add_argument("--goal", required=True, help="the goal, in prose")
     cl.add_argument("--out", required=True, help="where to write the decisions JSON")
+    cl.add_argument("--stack", help=STACK_HELP)
     cl.add_argument("--target", default="main")
     cl.add_argument("--image", default=DEFAULT_IMAGE)
     runtime(cl)
@@ -725,6 +737,7 @@ def parser() -> argparse.ArgumentParser:
                          "optional with --decisions")
     pl.add_argument("--decisions", metavar="FILE",
                     help="an answered decisions file from `seam clarify`: plan to it")
+    pl.add_argument("--stack", help=STACK_HELP + " (replaces a decisions file's)")
     pl.add_argument("--base", metavar="PLAN",
                     help="revise this plan (e.g. one you edited) instead of starting over")
     pl.add_argument("--base-goal", metavar="ID",

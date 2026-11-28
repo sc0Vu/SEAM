@@ -184,6 +184,8 @@ function inputFor(key, spec, value) {
       : value ? JSON.stringify(value, null, 2) : "" });
   }
   if (key === "notes" || key === "goal") return el("textarea", { rows: 4, value: value ?? "" });
+  if (key === "stack") return el("textarea", { rows: 2, value: value ?? "",
+    placeholder: "e.g. Python 3.12; pygame 2.6 (one per line, or ; separated)" });
   const num = types.includes("integer") || types.includes("number");
   return el("input", { type: num ? "number" : "text", step: types.includes("integer") ? "1" : "any",
                        value: value ?? spec.default ?? "", placeholder: spec.description || "" });
@@ -448,6 +450,9 @@ function decisionsEditor(name, text, extra) {
   if (!(data.decisions || []).length) {
     extra.append(el("p", { className: "desc", textContent: "Nothing material is open: plan directly." }));
   }
+  if ((data.stack || []).length) {
+    extra.append(el("p", { className: "desc", textContent: "Fixed stack: " + data.stack.join("; ") }));
+  }
   if ((data.findings || []).length) {
     extra.append(el("h3", { textContent: "Found in the repository", style: "margin:14px 0 6px" }),
       el("ul", {}, data.findings.map((f) => el("li", { textContent: f }))));
@@ -465,7 +470,8 @@ function decisionsEditor(name, text, extra) {
   const draft = el("button", { className: "secondary", textContent: "Draft plan from these…",
     onclick: async () => {
       await call("answer_decisions", { name, answers: Object.fromEntries(reads.map((r) => r())) });
-      select("draft_plan", { name: `${name}_plan`, decisions: name });
+      select("draft_plan", { name: `${name}_plan`, decisions: name,
+                             ...((data.stack || []).length ? { stack: data.stack.join("; ") } : {}) });
     } });
   extra.append(el("div", { className: "row", style: "margin-top:10px" }, [save, draft]));
 }
