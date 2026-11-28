@@ -99,3 +99,11 @@ def test_the_plan_file_records_the_acceptance_check(snapshot):
     data = json.loads(plan_to_json(draft, "g", acceptance_check=results))
     assert data["acceptance_check"] == [{"task": "laps", "outcome": "fails today",
                                          "detail": data["acceptance_check"][0]["detail"]}]
+
+
+
+def test_acceptance_code_must_parse_before_anything_is_spent():
+    """A test that is not Python checks nothing; found at load, not after a run (the
+    first real loop, 2026-11-29, ran a whole round on one)."""
+    with pytest.raises(PlanError, match="not valid Python .line 2"):
+        plan_from_dict({"goal": "g", "tasks": [plan_task("a", "def t():\n    x = 'oops\n")]})

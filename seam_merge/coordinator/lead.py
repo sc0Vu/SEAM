@@ -6,6 +6,7 @@ LLM goal decomposition comes later behind the same `Lead` surface.
 
 from __future__ import annotations
 
+import ast
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -103,6 +104,12 @@ def plan_from_dict(data: object) -> Plan:
                 and acc["code"].strip()):
             raise PlanError(f"task {t['key']!r}: acceptance must be {{scenario, code}}: "
                             "a scenario in prose and a pytest file checking it")
+        if acc is not None:
+            try:
+                ast.parse(acc["code"])  # parsed only: it runs in the sandbox, never here
+            except SyntaxError as e:
+                raise PlanError(f"task {t['key']!r}: acceptance code is not valid Python "
+                                f"(line {e.lineno}: {e.msg})") from None
     spec = data.get("spec") or ""
     if not isinstance(spec, str):
         raise PlanError("spec must be text (markdown)")

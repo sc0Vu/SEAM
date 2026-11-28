@@ -67,7 +67,9 @@ def test_complete_when_everything_merged_passes(tmp_path):
 
 
 def test_an_acceptance_test_that_cannot_run_blocks_completion(tmp_path):
-    plan = plan_from_dict({"goal": "g", "tasks": [task("laps", "def (")]})
+    from seam_merge.coordinator.lead import Plan
+    plan = Plan("g", [task("laps", "def (")])  # plan_from_dict refuses it; a sandbox
+    # that cannot run pytest gives the same "unchecked" outcome
     ev = evaluate(plan, {"laps": TaskProgress("merged")}, tmp_path, LocalPytest())
     assert [(g.kind, g.detail.split(":")[0]) for g in ev.gaps] == [
         ("unchecked", "acceptance invalid")]
