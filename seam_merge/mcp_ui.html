@@ -102,6 +102,7 @@ const GROUPS = [
 const SPENDS = new Set(["draft_plan", "run"]);
 const RULINGS = new Set(["resolve", "rework", "rereview", "cancel", "amend"]);
 let TOOLS = {}, current = null, timer = null;
+const DRAFTS = {};  // what was typed into each tool's form, kept across tool switches
 const $ = (id) => document.getElementById(id);
 const el = (tag, { dataset, ...props } = {}, kids = []) => {
   // `dataset` is read-only on elements: copy its keys instead of assigning it.
@@ -199,6 +200,8 @@ function readForm(tool, inputs) {
 function select(name, prefill = {}) {
   clearInterval(timer); timer = null;
   current = name;
+  const given = Object.keys(prefill).length > 0;
+  if (!given) prefill = DRAFTS[name] || {};
   for (const b of document.querySelectorAll("nav button")) b.classList.toggle("active", b.dataset.tool === name);
   const tool = TOOLS[name], props = tool.inputSchema.properties || {}, req = tool.inputSchema.required || [];
   const card = $("tool"); card.replaceChildren(
@@ -224,19 +227,39 @@ function select(name, prefill = {}) {
     row.append(el("label", {}, [auto, " auto-refresh every 5 s"]));
   }
   card.append(row);
+  card.oninput = card.onchange = () => { DRAFTS[name] = readForm(tool, inputs); };
+  if (given) DRAFTS[name] = readForm(tool, inputs);
   const fire = async () => {
     const args = readForm(tool, inputs);
     if ((SPENDS.has(name) || RULINGS.has(name)) &&
         !confirm(`${name} ${JSON.stringify(args, null, 1)}\n\nProceed?`)) return;
     go.disabled = true;
-    try { show(name, args, await call(name, args)); } finally { go.disabled = false; }
+    let res;
+    try { res = await call(name, args); show(name, args, res); } finally { go.disabled = false; }
+    if (name === "job" && auto && jobExit(res.text) !== null) {  // finished: stop polling
+      clearInterval(timer); timer = null; auto.checked = false;
+    }
   };
   go.onclick = fire;
   if (auto) auto.onchange = () => {
     clearInterval(timer); timer = null;
     if (auto.checked) { fire(); timer = setInterval(fire, 5000); }
   };
-  if (name === "status" && !Object.keys(prefill).length) fire();
+  if (name === "status" && !given) fire();
+  return { fire, auto };
+}
+
+// The exit code of a finished job's log, or null while it runs.
+function jobExit(text) {
+  const m = /^job \S+: finished, exit (-?\d+)/.exec(text || "");
+  return m ? Number(m[1]) : null;
+}
+
+// Open a job and poll it until it finishes, so a failed start is seen, not missed.
+function watchJob(job) {
+  const view = select("job", { job });
+  view.auto.checked = true;
+  view.auto.onchange();
 }
 
 function show(name, args, res) {
@@ -246,13 +269,18 @@ function show(name, args, res) {
     ` · ${name} · ${res.ms ?? "?"} ms`);
   const out = $("out");
   out.textContent = res.text;
-  out.className = "out" + (res.isError ? " error" : "");
+  const exit = name === "job" && !res.isError ? jobExit(res.text) : null;
+  const failed = res.isError || (exit !== null && exit !== 0);
+  out.className = "out" + (failed ? " error" : "");
+  if (name === "job" && !res.isError && /^job /.test(res.text)) {
+    const state = exit === null ? "running" : exit === 0 ? "finished" : `FAILED (exit ${exit})`;
+    $("result-line").append(` · ${state}`);
+    if (failed) $("result-line").firstChild.className = "bad";
+  }
   const extra = $("extra"); extra.replaceChildren();
   if (res.isError) return;
   const job = /started job (\S+?):/.exec(res.text);
-  if (job) extra.append(el("div", { className: "row", style: "margin-top:10px" }, [
-    el("button", { className: "secondary", textContent: `Watch job ${job[1]}`,
-                   onclick: () => select("job", { job: job[1] }) })]));
+  if (job && current === name) { watchJob(job[1]); return; }
   if (name === "show_plan") planEditor(args.name, res.text, extra);
   if (name === "inspect") rulingButtons(args.task, extra);
   if (name === "status") taskLinks(res.text, extra);
