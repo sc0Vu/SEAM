@@ -88,23 +88,37 @@ class HostSandbox:
             link.symlink_to(python3)
         return shim
 
-    def run(self, cmd: str, workdir: Path, timeout: float) -> RunResult:
+    def run(self, cmd: str, workdir: Path, timeout: float,
+            log: Path | None = None) -> RunResult:
+        """Run `cmd`; with `log`, its output goes to that file as it is produced."""
         self.home.mkdir(parents=True, exist_ok=True)
+        sink = None
+        if log is not None:
+            Path(log).parent.mkdir(parents=True, exist_ok=True)
+            sink = Path(log).open("w")
         try:
             proc = subprocess.Popen(["sh", "-c", cmd], cwd=Path(workdir), env=self.env(),
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stdin=subprocess.DEVNULL,
+                                    stdout=sink if sink else subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True,
                                     start_new_session=True)
         except OSError as e:
+            if sink:
+                sink.close()
             return RunResult(exit_code=127, output=f"cannot start sh: {e}")
+        timed_out = False
         try:
             out, _ = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
             out, _ = proc.communicate()
-            return RunResult(exit_code=-1, output=out or "", timed_out=True)
-        return RunResult(exit_code=proc.returncode, output=out or "")
+            timed_out = True
+        if sink:
+            sink.close()
+            out = Path(log).read_text(errors="replace")
+        return RunResult(exit_code=-1 if timed_out else proc.returncode, output=out or "",
+                         timed_out=timed_out)
 
 
 def free_port() -> int:

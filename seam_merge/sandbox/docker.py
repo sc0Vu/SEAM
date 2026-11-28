@@ -171,8 +171,13 @@ class DockerSandbox:
             argv += ["-e", f"HOME={CONTAINER_HOME}"]
         return [*argv, "-w", "/work", self.image, "sh", "-c", cmd]
 
-    def run(self, cmd: str, workdir: Path, timeout: float) -> RunResult:
+    def run(self, cmd: str, workdir: Path, timeout: float,
+            log: Path | None = None) -> RunResult:
+        """Run `cmd` in a fresh container. With `log`, the output goes to that file
+        as it is produced (stdout and stderr together) and is read back after."""
         name = f"seam-{uuid.uuid4().hex[:12]}"
+        if log is not None:
+            return self._run_logged(cmd, workdir, timeout, Path(log), name)
         try:
             proc = subprocess.run(
                 self.command(cmd, workdir, name),
@@ -184,6 +189,18 @@ class DockerSandbox:
             out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
             return RunResult(exit_code=-1, output=out, timed_out=True)
         return RunResult(exit_code=proc.returncode, output=proc.stdout + proc.stderr)
+
+    def _run_logged(self, cmd: str, workdir: Path, timeout: float, log: Path,
+                    name: str) -> RunResult:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("w") as f:
+            try:
+                proc = subprocess.run(self.command(cmd, workdir, name), stdout=f,
+                                      stderr=subprocess.STDOUT, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                subprocess.run([self.docker, "kill", name], capture_output=True)
+                return RunResult(-1, log.read_text(errors="replace"), timed_out=True)
+        return RunResult(proc.returncode, log.read_text(errors="replace"))
 
 
 class ImageBuildFailed(SeamError):

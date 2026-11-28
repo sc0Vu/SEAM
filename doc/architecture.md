@@ -332,6 +332,22 @@ the adapter drops such entries — a trailer cannot be forged. Merge commits car
 runs under each operator's identity and pushes nothing in v1; a GitHub App (`[bot]`
 identity) is the fit once it pushes or opens PRs.
 
+**Worker transcripts.** `seam run` gives each worker a log directory
+(`<state-dir>/logs`): the Claude Code adapter then runs with `--output-format
+stream-json --verbose`, and the sandbox writes the output to
+`task-<id>-<time>-<worker>.jsonl` as it is produced (`Sandbox.run(..., log=)`, both
+Docker and host). Accounting is unchanged: the run's final `result` event carries the
+same cost and usage as `--output-format json`. `workers/transcript.py` renders events
+for a human (the tool calls with their file or command, tool results cut to a few
+lines, the agent's messages, the result with turns and cost; paths relative to the
+worktree), and is the one renderer behind `seam logs --task N [--all]`, MCP
+`worker_log`, and seam-ui, which streams a transcript live over its WebSocket
+(`/api/worker-logs/<file>`, a log-name pattern, never a path), closing at the
+`result` event. Transcripts are agent-written text, shown as text, and stay in the
+state dir. First real run (greeter case 1, 2026-11-29): both tasks merged, worker
+cost recorded as before ($0.045), transcripts readable. The reviewer and planner do
+not write transcripts yet.
+
 **Run accounting** (`runs` table, `seam_merge/engine/usage.py`): one row per agent run against a
 task: `role` (worker | reviewer | gate — a review the deterministic checks decided,
 no model), `agent_id`, `outcome`, `cost_usd`, tokens split into uncached input,

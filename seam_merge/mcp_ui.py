@@ -43,6 +43,7 @@ from pathlib import Path
 
 from seam_merge import __version__
 from seam_merge.engine.errors import SeamError
+from seam_merge.workers.transcript import LOG_NAME, is_result, render_event
 
 PROTOCOL_VERSION = "2025-06-18"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455
@@ -178,7 +179,7 @@ def make_handler(client: McpClient, token: str, port_ref: list[int],
             return origin is None or origin in {f"http://127.0.0.1:{port}",
                                                 f"http://localhost:{port}"}
 
-        def _stream_log(self, name: str) -> None:
+        def _stream_log(self, name: str, worker: bool = False) -> None:
             if not self._host_ok() or not self._origin_ok():
                 return self._json(403, {"error": "bad Host or Origin"})
             offered = [p.strip() for p in self.headers.get("Sec-WebSocket-Protocol", "").split(",")]
@@ -188,11 +189,17 @@ def make_handler(client: McpClient, token: str, port_ref: list[int],
             key = self.headers.get("Sec-WebSocket-Key")
             if self.headers.get("Upgrade", "").lower() != "websocket" or not key:
                 return self._json(400, {"error": "expected a WebSocket upgrade"})
-            if jobs_dir is None or not _JOB.match(name):
-                return self._json(404, {"error": "no such job"})
-            log = jobs_dir / f"{name}.log"
+            if worker:  # a worker transcript in <state-dir>/logs, sent rendered
+                logs = jobs_dir.parent / "logs" if jobs_dir is not None else None
+                if logs is None or not LOG_NAME.match(name):
+                    return self._json(404, {"error": "no such log"})
+                log = logs / name
+            else:
+                if jobs_dir is None or not _JOB.match(name):
+                    return self._json(404, {"error": "no such job"})
+                log = jobs_dir / f"{name}.log"
             if not log.is_file():
-                return self._json(404, {"error": "no such job"})
+                return self._json(404, {"error": "no such log"})
             self.send_response(101)
             self.send_header("Upgrade", "websocket")
             self.send_header("Connection", "Upgrade")
@@ -201,31 +208,47 @@ def make_handler(client: McpClient, token: str, port_ref: list[int],
             self.end_headers()
             self.close_connection = True
             try:
-                self._tail(log)
+                self._tail(log, worker)
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass  # the page went away
 
-        def _tail(self, log: Path) -> None:
-            """Send the log as it grows; close (1000) once the job's exit is written,
-            or when the page closes its side."""
+        def _tail(self, log: Path, worker: bool = False) -> None:
+            """Send the log as it grows; close (1000) once it ends (a job's exit
+            line, or a worker run's `result` event), or when the page closes its
+            side. A worker transcript is sent rendered, a whole line at a time."""
             decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-            offset, sock = 0, self.connection
+            offset, sock, partial = 0, self.connection, ""
             while True:
                 with log.open("rb") as f:
                     f.seek(offset)
                     data = f.read()
                 if data:
                     offset += len(data)
-                    text = decoder.decode(data)
+                    text, ended = decoder.decode(data), False
+                    if worker:
+                        partial += text
+                        *lines, partial = partial.split("\n")
+                        shown = []
+                        for line in lines:
+                            try:
+                                out = render_event(json.loads(line))
+                            except ValueError:
+                                out = line.strip() or None  # output around the run
+                            if out:
+                                shown.append(out + "\n")
+                            ended = ended or is_result(line)
+                        text = "".join(shown)
                     for i in range(0, len(text), CHUNK):
                         self.wfile.write(ws_frame(text[i:i + CHUNK].encode()))
                     self.wfile.flush()
-                    with log.open("rb") as f:
-                        f.seek(max(0, offset - 200))
-                        if _JOB_EXIT.search(f.read()):
-                            self.wfile.write(ws_frame((1000).to_bytes(2, "big"), 0x8))
-                            self.wfile.flush()
-                            return
+                    if not worker:
+                        with log.open("rb") as f:
+                            f.seek(max(0, offset - 200))
+                            ended = bool(_JOB_EXIT.search(f.read()))
+                    if ended:
+                        self.wfile.write(ws_frame((1000).to_bytes(2, "big"), 0x8))
+                        self.wfile.flush()
+                        return
                 readable, _, _ = select.select([sock], [], [], POLL_S)
                 if readable and self._client_closed():
                     return
@@ -252,6 +275,8 @@ def make_handler(client: McpClient, token: str, port_ref: list[int],
             path = self.path.split("?", 1)[0]
             if path.startswith("/api/logs/"):
                 return self._stream_log(path[len("/api/logs/"):])
+            if path.startswith("/api/worker-logs/"):
+                return self._stream_log(path[len("/api/worker-logs/"):], worker=True)
             if path == "/":
                 if not self._host_ok():
                     return self._json(403, {"error": "bad Host header"})

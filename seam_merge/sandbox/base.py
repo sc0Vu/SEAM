@@ -36,6 +36,10 @@ class RunResult:
 
 @runtime_checkable
 class Sandbox(Protocol):
-    """Runs `cmd` with `workdir` as its working directory, isolated from the host."""
+    """Runs `cmd` with `workdir` as its working directory, isolated from the host.
+
+    Implementations may also accept `log: Path | None` (keyword): the command's
+    output is then written to that file as it is produced, so a long run can be
+    followed live, and `RunResult.output` is read back from it."""
 
     def run(self, cmd: str, workdir: Path, timeout: float) -> RunResult: ...

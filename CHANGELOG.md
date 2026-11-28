@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Worker transcripts**: each worker run is logged as it happens to
+  `<state-dir>/logs/task-<id>-<time>-<worker>.jsonl` (Claude Code's stream-json).
+  `seam logs --task N [--all]` and MCP `worker_log` show it readably, and seam-ui's
+  `inspect` view streams it live. Accounting is unchanged.
 - **`--unsafe-host` checks for pytest first**: a host `python` without pytest used to
   surface as "the full suite fails on main". `run` (pytest suite), `evaluate` and
   `loop` now stop before anything runs and print how to make a venv; `plan` and

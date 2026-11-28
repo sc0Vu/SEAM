@@ -65,6 +65,7 @@ from seam_merge.sandbox.proxy import CREDENTIAL_KINDS
 from seam_merge.store import TaskStore
 from seam_merge.store.lock import active_writer, writer_lock
 from seam_merge.workers.claude_code import ClaudeCodeWorker
+from seam_merge.workers.transcript import render, task_logs
 
 AUTH_ENV = tuple(CREDENTIAL_KINDS)  # the real one goes only to the credential proxy
 
@@ -579,6 +580,20 @@ def cmd_loop(args: argparse.Namespace) -> None:
         _loop_status(state)
 
 
+def cmd_logs(args: argparse.Namespace) -> None:
+    """A task's worker transcript (the latest run; `--all` every run), readable:
+    what the agent read, ran and edited, what came back, what it said, and the
+    result. Agent-written text, shown as text."""
+    logs = task_logs(args.state_dir / "logs", args.task)
+    if not logs:
+        print(f"no worker logs for task {args.task} (not run yet, or run before worker "
+              "logs existed)")
+        return
+    for p in logs if args.all else logs[-1:]:
+        print(f"== {p.name}")
+        print(render(p.read_text(errors="replace")) or "(empty so far)")
+
+
 def cmd_clarify(args: argparse.Namespace) -> None:
     """Before planning, ask the planner what the goal leaves open (doc §15.1): product
     or preference decisions for the human, with recommended defaults, and facts it
@@ -802,7 +817,8 @@ def _run_team(args, store, repo, tests, scratch, proxy, merger) -> None:
     types = sorted({t.spec.type for t in store.list() if t.state not in TERMINAL})
     workers = [
         ClaudeCodeWorker(f"{ty}-{i}", ty, worker_box, model=args.model,
-                         max_budget_usd=args.run_budget_usd)
+                         max_budget_usd=args.run_budget_usd,
+                         log_dir=args.state_dir / "logs")
         for ty in types for i in range(1, args.workers + 1)
     ]
     if not workers:
@@ -969,6 +985,12 @@ def cmd_inspect(args: argparse.Namespace) -> None:
               f"{format_usage(r.usage)}")
         if r.outcome == "reject" and r.notes:
             print("         " + r.notes.strip().replace("\n", "\n         "))
+    logs = task_logs(args.state_dir / "logs", t.id)
+    if logs:
+        print("\n--- worker logs (read with `seam logs --task "
+              f"{t.id}`; --all for every run) ---")
+        for p in logs:
+            print(f"  {p.name}")
     print(f"\n--- review notes ---\n{t.review_notes or '(none)'}")
     if t.proposals:
         print("\n--- proposed by the worker as separate tasks (not done here) ---")
@@ -1133,6 +1155,12 @@ def parser() -> argparse.ArgumentParser:
     lp.add_argument("--model")
     lp.add_argument("--reviewer-model")
     lp.set_defaults(func=cmd_loop)
+
+    lg = sub.add_parser("logs", help="a task's worker transcript: what the agent did")
+    common(lg)
+    lg.add_argument("--task", type=int, required=True)
+    lg.add_argument("--all", action="store_true", help="every run, not only the latest")
+    lg.set_defaults(func=cmd_logs)
 
     s = sub.add_parser("status", help="task states, merge queue, escalations")
     common(s)

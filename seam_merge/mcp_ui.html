@@ -339,7 +339,7 @@ function show(name, args, res) {
   if (job && name === "clarify") JOB_DECISIONS[job[1]] = args.name;
   if (job && current === name) { watchJob(job[1]); return; }
   if (name === "show_plan") planEditor(args.name, res.text, extra);
-  if (name === "inspect") rulingButtons(args.task, extra);
+  if (name === "inspect") { workerLogButtons(res.text, extra); rulingButtons(args.task, extra); }
   if (name === "status") taskLinks(res.text, extra);
   if (name === "list_plans") planLinks(res.text, extra);
   if (name === "loop") loopPanel(res.text, extra);
@@ -434,6 +434,33 @@ function reviseBox(area, as, extra) {
 // Show a saved plan in the editor (after a revision finishes).
 async function openPlan(name) {
   show("show_plan", { name }, await call("show_plan", { name }));
+}
+
+// One button per worker transcript listed by `inspect`: it streams the run's log,
+// rendered by the server, live while the run goes on.
+function workerLogButtons(text, extra) {
+  const names = [...text.matchAll(/^  (task-\d+-[0-9-]+-[A-Za-z0-9_.-]+\.jsonl)$/gm)].map((m) => m[1]);
+  if (!names.length) return;
+  extra.append(el("h3", { textContent: "Worker logs", style: "margin:14px 0 6px" }),
+    el("div", { className: "row" }, names.map((n, i) => el("button", { className: "secondary",
+      textContent: i === names.length - 1 ? `${n} (latest)` : n, onclick: () => streamWorkerLog(n) }))));
+}
+
+function streamWorkerLog(name) {
+  const box = el("pre", { className: "out", style: "margin-top:10px;max-height:70vh" });
+  const head = el("div", { className: "status-line", textContent: `${name} · connecting…` });
+  const panel = $("extra");
+  [...panel.querySelectorAll(".workerlog")].forEach((n) => n.remove());
+  panel.append(el("div", { className: "workerlog" }, [head, box]));
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${scheme}://${location.host}/api/worker-logs/${encodeURIComponent(name)}`, ["seam", TOKEN]);
+  ws.onopen = () => { head.textContent = `${name} · live`; };
+  ws.onmessage = (m) => {
+    const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+    box.textContent = (box.textContent + m.data).slice(-300000);
+    if (stick) box.scrollTop = box.scrollHeight;
+  };
+  ws.onclose = () => { head.textContent = `${name} · ${box.textContent ? "end of log" : "no log"}`; };
 }
 
 function rulingButtons(task, extra) {

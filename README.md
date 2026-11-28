@@ -162,6 +162,7 @@ and free the branch: `git commit --allow-empty -m "initial commit" && git checko
 | `seam loop --repo R --plan plan.json --budget-usd 5` | the build loop: run, evaluate, revise the plan from the gaps, wait for your approval (`seam loop --approve`), repeat until complete. Escalations pause it; it stops on the budget, `--max-rounds`, or when a revision makes no progress. `--auto` skips the approval (unmeasured). `--status`, `--stop`. One real loop so far (greeter, 2 rounds, ~$0.13) |
 | `seam status` | task states, the merge slot and queue, escalations, cost and tokens |
 | `seam proposals [--out goal.txt]` | draft a goal from the bugs workers set aside instead of fixing out of scope; agent-written, so read it before `seam plan` |
+| `seam logs --task N [--all]` | a task's worker transcript, readable: each file the agent read or edited, each command and what came back, its messages, and the result with cost (seam-ui streams it live) |
 | `seam inspect --task N` | one task: branch, diff, every run with its cost, rejection notes |
 | `seam resolve --task N` | requeue an escalated task whose branch a review approved (it escalated at merge); the full suite still runs |
 | `seam rework --task N --notes "…"` | send an escalated task back to a worker with your guidance |

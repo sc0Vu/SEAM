@@ -82,7 +82,8 @@ def test_notifications_get_no_reply_and_unknown_methods_an_error(cfg):
 def test_tools_are_listed_with_schemas_and_hints(cfg):
     tools = M.handle(cfg, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
     by = {t["name"]: t for t in tools}
-    assert set(by) == {"environment", "status", "inspect", "resolve", "rework", "rereview",
+    assert set(by) == {"environment", "status", "inspect", "worker_log", "resolve", "rework",
+                       "rereview",
                        "cancel", "amend",
                        "draft_plan", "list_plans", "list_jobs", "clarify",
                        "show_decisions", "answer_decisions", "evaluate", "loop_start", "loop",

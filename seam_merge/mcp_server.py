@@ -163,6 +163,10 @@ def inspect(cfg: Config, args: dict) -> str:
     return _cli(cfg, "inspect", "--task", _task(args))
 
 
+def worker_log(cfg: Config, args: dict) -> str:
+    return _cli(cfg, "logs", "--task", _task(args), *(["--all"] if args.get("all") else []))
+
+
 def resolve(cfg: Config, args: dict) -> str:
     return _cli(cfg, "resolve", "--task", _task(args), "--notes", _notes(args))
 
@@ -674,6 +678,11 @@ TOOLS = [
          "apply to each escalated task.", {"properties": {}}, status, read_only=True),
     Tool("inspect", "One task: branch, diff, every agent run with cost and notes.",
          {"properties": TASK, "required": ["task"]}, inspect, read_only=True),
+    Tool("worker_log", "A task's worker transcript, readable: each file the agent read "
+         "or edited, each command it ran and what came back, what it said, and the result "
+         "with cost. The latest run; all=true for every run.",
+         {"properties": {**TASK, "all": {"type": "boolean"}}, "required": ["task"]},
+         worker_log, read_only=True),
     Tool("resolve", "Requeue an escalated task whose branch a review approved (it "
          "escalated at merge time). The full test suite still runs at merge. Refused "
          "for a branch that failed review: use rework or cancel.",

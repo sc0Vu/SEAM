@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import time
 from pathlib import Path
 
 from seam_merge.engine.errors import RateLimited
@@ -173,10 +174,15 @@ class ClaudeCodeWorker:
         max_budget_usd: float = 1.0,
         timeout: float = 1800,
         claude: str = "claude",
+        log_dir: Path | None = None,
     ) -> None:
+        """`log_dir`: write each run's transcript there as it happens
+        (`task-<id>-<time>-<worker>.jsonl`, Claude Code's stream-json events;
+        `workers.transcript` renders them)."""
         self.id = id
         self.type = type
         self.sandbox = sandbox
+        self.log_dir = Path(log_dir) if log_dir else None
         self.model = model
         self.max_budget_usd = max_budget_usd
         self.timeout = timeout
@@ -198,7 +204,8 @@ class ClaudeCodeWorker:
     def command(self, task: Task) -> str:
         argv = [
             self.claude, "-p", self.prompt(task),
-            "--output-format", "json",
+            *(["--output-format", "stream-json", "--verbose"] if self.log_dir
+              else ["--output-format", "json"]),
             "--dangerously-skip-permissions",  # safe only because we are in the sandbox
             "--tools", ",".join(WORKER_TOOLS),
             "--disable-slash-commands",
@@ -212,7 +219,11 @@ class ClaudeCodeWorker:
 
     def run(self, task: Task, worktree: Path) -> WorkerResult:
         worktree = Path(worktree)
-        result = self.sandbox.run(self.command(task), worktree, self.timeout)
+        if self.log_dir:  # the transcript, followable while the run goes on
+            log = self.log_dir / f"task-{task.id}-{time.strftime('%Y%m%d-%H%M%S')}-{self.id}.jsonl"
+            result = self.sandbox.run(self.command(task), worktree, self.timeout, log=log)
+        else:
+            result = self.sandbox.run(self.command(task), worktree, self.timeout)
         try:
             data = parse_result_json(result.output)
         except ValueError as e:
