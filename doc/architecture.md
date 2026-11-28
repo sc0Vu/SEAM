@@ -911,7 +911,7 @@ both v1 cases passed; they have, §8.)
   (`unprobed_claims`). A wording heuristic for the human, not a verdict: on the plans
   saved from the replay it flags the sentence behind r1's trap in both runs where
   r1's plan had no probe ("... that do have full_trace is unchanged"), and its known
-  false alarm is a parameter literally named `keep` (r3).
+  false alarm is a parameter literally named `keep` (r3). On an empty repository (a new project) nothing is flagged: there is no current behavior to claim, and the first such plan (2026-11-29, a racing game) raised 3 flags, all about new behavior. A non-empty repository is checked in full, even for tasks that only add files, since their spec_ref may describe existing modules (case 2's stale contract did).
 - *Test commands are checked against the full suite*
   (`seam_merge/coordinator/plan_checks.py`). `seam plan --suite-cmd` (default as
   `run`'s) tells the planner the suite command, and warns for a task with no

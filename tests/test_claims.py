@@ -156,3 +156,19 @@ def test_seam_plan_prints_unchecked_statements(capsys):
     assert "1/1 hold" in out
     assert 'UNCHECKED: fix states current behavior with no probe (+2 more): ' \
            '"Behavior is unchanged."' in out
+
+
+
+def test_an_empty_repository_has_no_current_behavior_to_claim(tmp_path):
+    """A new project: every claim-word hit would be a false alarm (2026-11-29, racing
+    game on an empty repo: 3 flagged sentences, all about new behavior)."""
+    task = {"key": "race_ai", "spec_ref": "Finished cars keep coasting: they slow down."}
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "sub").mkdir()  # directories alone are not code
+    assert unprobed_claims([task], empty) == []
+    code = tmp_path / "code"
+    code.mkdir()
+    (code / "lib.py").write_text("def greet(n): return n\n")
+    assert len(unprobed_claims([task], code)) == 1  # a real repo is still checked
+    assert len(unprobed_claims([task])) == 1  # no snapshot given: checked as before

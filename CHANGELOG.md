@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fix:** planning a new project (an empty repository) no longer flags "unprobed
+  claims": with no existing code, every flagged sentence was about new behavior.
 - **`--stack`** on `clarify` and `plan` (and MCP/seam-ui): fix the target's
   environment and versions, e.g. `"Python 3.12; pygame 2.6"`. The clarifier does not
   ask about it, the planner builds to it, and the plan records it. The sandbox image

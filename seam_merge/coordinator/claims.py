@@ -52,11 +52,19 @@ class UnprobedClaim:
     excerpt: str
 
 
-def unprobed_claims(tasks: list[dict]) -> list[UnprobedClaim]:
+def unprobed_claims(tasks: list[dict], snapshot: Path | None = None) -> list[UnprobedClaim]:
     """Tasks with no `claim_probes` whose spec_ref uses a claim word (CLAIM_WORDS).
     A wording heuristic for the human at the plan checkpoint, not a verdict: it can
     flag a sentence about new behavior that happens to say "keep", and a task that
-    has some probes is never flagged, since probes cannot be matched to sentences."""
+    has some probes is never flagged, since probes cannot be matched to sentences.
+
+    Given the `snapshot` the plan was drafted from, an empty one (a new project: no
+    files) flags nothing: there is no current behavior for a sentence to claim, so
+    every hit would be a false alarm. A non-empty repository is checked in full,
+    including tasks that only create new files, since their spec_ref may still state
+    how other, existing modules behave."""
+    if snapshot is not None and not any(p.is_file() for p in Path(snapshot).rglob("*")):
+        return []
     out = []
     for t in tasks:
         if t.get("claim_probes"):

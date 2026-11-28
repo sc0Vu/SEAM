@@ -262,8 +262,8 @@ def cmd_plan(args: argparse.Namespace) -> None:
         # The plan's claims about today's code, checked on that same untouched code
         # in the sandbox with no network (doc §12).
         claims = check_claims(draft.plan.tasks, Path(d), sandbox_for(args))
+        unprobed = unprobed_claims(draft.plan.tasks, Path(d))
     _report_proxy(proxy)
-    unprobed = unprobed_claims(draft.plan.tasks)
     gaps = check_test_cmds(draft.plan.tasks, args.suite_cmd)
     changes = plan_changes(base.tasks, draft.plan.tasks) if base else []
     checks = {"plan_changes": changes,
