@@ -34,10 +34,12 @@ from seam_merge.reviewer.claude_code import ClaudeCodeReviewer
 from seam_merge.reviewer.gate import DEFAULT_PROBE_CMD, ReviewGate
 from seam_merge.sandbox.docker import (
     DEFAULT_IMAGE,
+    ENGINE_ENV,
+    ENGINES,
     CredentialProxyContainer,
     DockerSandbox,
     build_image,
-    host_user,
+    engine,
 )
 from seam_merge.sandbox.proxy import CREDENTIAL_KINDS
 from seam_merge.store import TaskStore
@@ -136,14 +138,24 @@ def preflight(args: argparse.Namespace, repo: GitRepo, sandbox: DockerSandbox) -
     return credential
 
 
+def container_box(args: argparse.Namespace, **kw) -> DockerSandbox:
+    """A container sandbox on `args.runtime`'s engine, as the host user where the
+    engine needs that to write the work dir (`Engine.user_args`)."""
+    eng = engine(args.runtime)
+    return DockerSandbox(args.image, docker=eng.exe, **eng.user_args(), **kw)
+
+
 def preflight_sandbox(args: argparse.Namespace, sandbox: DockerSandbox) -> None:
-    """Docker is up, the image exists, and the state dir is visible in containers."""
-    if subprocess.run(["docker", "info"], capture_output=True).returncode != 0:
-        raise PreflightError("docker daemon not reachable (colima start?)")
-    if subprocess.run(["docker", "image", "inspect", args.image],
+    """The engine is up, the image exists, and the state dir is visible in containers."""
+    eng = engine(args.runtime)
+    if shutil.which(eng.exe) is None:
+        raise PreflightError(f"`{eng.exe}` is not on PATH (--runtime {eng.name})")
+    if subprocess.run([eng.exe, "info"], capture_output=True).returncode != 0:
+        raise PreflightError(f"{eng.name} not reachable: {eng.start_hint}")
+    if subprocess.run([eng.exe, "image", "inspect", args.image],
                       capture_output=True).returncode != 0:
         raise PreflightError(f"image {args.image!r} missing: build it with "
-                             f"`seam image build --image {args.image}`")
+                             f"`seam image build --runtime {eng.name} --image {args.image}`")
     probe = args.state_dir / "tmp"
     probe.mkdir(parents=True, exist_ok=True)
     (probe / ".seam-probe").write_text("ok")
@@ -152,9 +164,10 @@ def preflight_sandbox(args: argparse.Namespace, sandbox: DockerSandbox) -> None:
                              "(colima shares only $HOME by default: use a state dir under it)")
 
 
-def check_proxy(proxy: CredentialProxyContainer, image: str, probe_dir: Path) -> None:
+def check_proxy(args: argparse.Namespace, proxy: CredentialProxyContainer,
+                probe_dir: Path) -> None:
     """From the worker network: the proxy must answer and nothing else be reachable."""
-    box = DockerSandbox(image, network=proxy.network, user=host_user())
+    box = container_box(args, network=proxy.network)
     out = box.run(_PROXY_PROBE.format(health=proxy.health_url), probe_dir, timeout=120).output
     if "proxy ok" not in out:
         raise PreflightError(f"credential proxy not reachable from {proxy.network}: {out[-300:]}")
@@ -176,17 +189,16 @@ def cmd_plan(args: argparse.Namespace) -> None:
         base = trimmed.base
         merged = [t for t in full.tasks if t["key"] in {m.task for m in trimmed.merged}]
     credential = select_credential()
-    preflight_sandbox(args, DockerSandbox(args.image, user=host_user()))
+    preflight_sandbox(args, container_box(args))
     scratch = args.state_dir / "tmp"
     with tempfile.TemporaryDirectory(prefix="seam-plan-", dir=scratch) as d:
         if not snapshot(repo, args.target, Path(d)):
             print(f"{args.target!r} has no commits yet: planning from an empty tree "
                   "(`run` will need a first commit)")
-        with CredentialProxyContainer(credential, args.image,
-                                      token_cap=args.token_cap) as proxy:
-            check_proxy(proxy, args.image, scratch)
-            box = DockerSandbox(args.image, network=proxy.network,
-                                env_values=proxy.worker_env(), user=host_user())
+        with CredentialProxyContainer(credential, args.image, token_cap=args.token_cap,
+                                      eng=engine(args.runtime)) as proxy:
+            check_proxy(args, proxy, scratch)
+            box = container_box(args, network=proxy.network, env_values=proxy.worker_env())
             planner = ClaudeCodePlanner(box, model=args.model, max_budget_usd=args.budget_usd,
                                         suite_cmd=args.suite_cmd)
             print(f"planning on {args.repo}@{args.target} (cap ${args.budget_usd:.2f})")
@@ -194,8 +206,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
                      else planner.plan(goal_text, Path(d)))
         # The plan's claims about today's code, checked on that same untouched code
         # in the sandbox with no network (doc §12).
-        claims = check_claims(draft.plan.tasks, Path(d), DockerSandbox(args.image,
-                                                                       user=host_user()))
+        claims = check_claims(draft.plan.tasks, Path(d), container_box(args))
     _report_proxy(proxy)
     unprobed = unprobed_claims(draft.plan.tasks)
     gaps = check_test_cmds(draft.plan.tasks, args.suite_cmd)
@@ -339,7 +350,7 @@ def _run(args: argparse.Namespace) -> None:
     repo.author = run_author(args, repo)
     print(f"commits authored by {repo.author or 'SEAM (no git user configured)'}, "
           "committed by SEAM")
-    tests = DockerSandbox(args.image, user=host_user())
+    tests = container_box(args)
     credential = preflight(args, repo, tests)
     store = _store(args.state_dir)
     scratch = args.state_dir / "tmp"
@@ -353,9 +364,9 @@ def _run(args: argparse.Namespace) -> None:
     if args.plan:
         _add_goal(args)
         _print_gaps(check_test_cmds(load_plan(args.plan).tasks, args.suite_cmd))
-    with CredentialProxyContainer(credential, args.image,
-                                  token_cap=args.token_cap) as proxy:
-        check_proxy(proxy, args.image, scratch)
+    with CredentialProxyContainer(credential, args.image, token_cap=args.token_cap,
+                                  eng=engine(args.runtime)) as proxy:
+        check_proxy(args, proxy, scratch)
         _run_team(args, store, repo, tests, scratch, proxy, merger)
     _report_proxy(proxy)
 
@@ -371,9 +382,8 @@ def _report_proxy(proxy: CredentialProxyContainer) -> None:
 
 def _run_team(args, store, repo, tests, scratch, proxy, merger) -> None:
     # Workers see only the proxy URL and a placeholder credential (doc §10).
-    worker_box = DockerSandbox(args.image, network=proxy.network,
-                               env_values=proxy.worker_env(), readonly=(".git",),
-                               user=host_user())
+    worker_box = container_box(args, network=proxy.network,
+                               env_values=proxy.worker_env(), readonly=(".git",))
     types = sorted({t.spec.type for t in store.list() if t.state not in TERMINAL})
     workers = [
         ClaudeCodeWorker(f"{ty}-{i}", ty, worker_box, model=args.model,
@@ -424,8 +434,9 @@ def _print_tasks(tasks) -> None:
 
 def cmd_image_build(args: argparse.Namespace) -> None:
     """Build the sandbox image from the Dockerfile shipped in the package."""
-    print(f"building {args.image} (python + pytest + Claude Code) with docker...")
-    build_image(args.image, args.claude_code_version)
+    eng = engine(args.runtime)
+    print(f"building {args.image} (python + pytest + Claude Code) with {eng.name}...")
+    build_image(args.image, args.claude_code_version, eng)
     print(f"built {args.image}")
 
 
@@ -560,6 +571,11 @@ def parser() -> argparse.ArgumentParser:
         sp.add_argument("--state-dir", type=lambda s: Path(s).expanduser().resolve(),
                         default=Path(".seam").resolve(), help="task store + worktrees")
 
+    def runtime(sp):
+        sp.add_argument("--runtime", choices=sorted(ENGINES),
+                        default=os.environ.get(ENGINE_ENV) or None,
+                        help=f"container engine (default: ${ENGINE_ENV}, else docker)")
+
     pl = sub.add_parser("plan", help="draft a plan for a goal with the LLM planner")
     common(pl)
     pl.add_argument("--repo", required=True, type=lambda s: Path(s).expanduser().resolve())
@@ -573,6 +589,7 @@ def parser() -> argparse.ArgumentParser:
     pl.add_argument("--out", required=True, help="where to write the plan JSON")
     pl.add_argument("--target", default="main")
     pl.add_argument("--image", default=DEFAULT_IMAGE)
+    runtime(pl)
     pl.add_argument("--model")
     pl.add_argument("--budget-usd", type=float, default=1.0, help="ceiling for planning")
     pl.add_argument("--suite-cmd", default=DEFAULT_SUITE_CMD,
@@ -610,6 +627,7 @@ def parser() -> argparse.ArgumentParser:
                         "of this run, enforced outside the agents (doc §10)")
     r.add_argument("--suite-cmd", default=DEFAULT_SUITE_CMD, help="the FULL suite")
     r.add_argument("--image", default=DEFAULT_IMAGE)
+    runtime(r)
     r.add_argument("--model")
     r.add_argument("--reviewer-model")
     r.add_argument("--author", type=identity, metavar="'NAME <EMAIL>'",
@@ -627,6 +645,7 @@ def parser() -> argparse.ArgumentParser:
     im_sub = im.add_subparsers(dest="image_cmd", required=True)
     ib = im_sub.add_parser("build", help="build it locally from the packaged Dockerfile")
     ib.add_argument("--image", default=DEFAULT_IMAGE, help="tag to build")
+    runtime(ib)
     ib.add_argument("--claude-code-version", help="override the pinned Claude Code version")
     ib.set_defaults(func=cmd_image_build)
 

@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -8,12 +9,16 @@ import pytest
 
 from seam_merge.sandbox.base import RunResult, Sandbox
 from seam_merge.sandbox.docker import (
+    CONTAINER_HOME,
     DEFAULT_IMAGE,
+    ENGINES,
     PROXY_SCRIPT,
     WORKER_NETWORK,
     CredentialProxyContainer,
     DockerSandbox,
     ProxyError,
+    build_image_argv,
+    engine,
     host_user,
 )
 
@@ -136,21 +141,35 @@ def test_timeout_kills_container(workdir, image):
 class FakeDocker:
     """Records docker argv; `network inspect` fails until the network is created."""
 
-    def __init__(self, internal="true", have_network=False, fail=()):
+    def __init__(self, internal="true", have_network=False, fail=(), shape="docker",
+                 networks=None):
         self.calls: list[list[str]] = []
-        self.internal, self.have_network, self.fail = internal, have_network, fail
+        self.internal, self.fail, self.shape = internal == "true", fail, shape
+        # name -> internal?; the worker network exists up front if have_network
+        self.networks = dict(networks or {})
+        if have_network:
+            self.networks.setdefault(WORKER_NETWORK, self.internal)
+
+    def _inspect(self, name):
+        """`network inspect` JSON, in docker's or Podman's shape."""
+        internal = self.networks[name]
+        if self.shape == "podman":
+            return json.dumps([{"name": name, "internal": internal,
+                                "subnets": [{"subnet": "10.89.0.0/24"}]}])
+        return json.dumps([{"Name": name, "Internal": internal,
+                            "IPAM": {"Config": [{"Subnet": "172.30.0.0/16"}]}}])
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
         args = argv[1:]
         code, out = 0, ""
         if args[:2] == ["network", "inspect"]:
-            if not self.have_network:
+            if args[2] in self.networks:
+                out = self._inspect(args[2])
+            else:
                 code = 1
-            elif "-f" in args:
-                out = f"{self.internal} 172.30.0.0/16 \n"
         elif args[:2] == ["network", "create"]:
-            self.have_network = True
+            self.networks[args[-1]] = "--internal" in args
         elif args[:1] == ["logs"]:
             out = "seam-proxy: refused GET /v1/models: not an allowed endpoint\n"
         if any(args[:len(f)] == list(f) for f in self.fail):
@@ -212,6 +231,66 @@ def test_proxy_is_removed_if_it_cannot_get_egress():
     with pytest.raises(ProxyError, match="egress"):
         proxy.start()
     assert fake.calls[-1][1:] == ["rm", "-f", proxy.name]
+
+
+# -- container engines (docker, podman) ------------------------------------------
+
+def test_engine_defaults_to_docker_and_reads_the_env(monkeypatch):
+    monkeypatch.delenv("SEAM_CONTAINER_RUNTIME", raising=False)
+    assert engine().name == "docker"
+    monkeypatch.setenv("SEAM_CONTAINER_RUNTIME", "podman")
+    assert engine().exe == "podman"
+    assert engine("docker").name == "docker"  # an explicit name wins
+    with pytest.raises(Exception, match="unknown container runtime"):
+        engine("lxc")
+
+
+def test_engine_user_mapping():
+    """Linux: docker runs as the host uid; rootless Podman maps it with keep-id
+    (a plain --user there is a subordinate uid that cannot write the mount).
+    macOS engines map ownership themselves."""
+    docker, podman = ENGINES["docker"], ENGINES["podman"]
+    assert docker.user_args("linux") == {"user": host_user("linux"), "userns": None}
+    assert podman.user_args("linux") == {"user": None, "userns": "keep-id"}
+    assert docker.user_args("darwin") == podman.user_args("darwin") == {
+        "user": None, "userns": None}
+
+
+def test_keep_id_sandbox_keeps_every_isolation_flag(tmp_path):
+    argv = DockerSandbox(docker="podman", userns="keep-id").command("t", tmp_path, "x")
+    joined = " ".join(argv)
+    assert argv[0] == "podman" and "--userns keep-id" in joined and "--user " not in joined
+    for flag in ("--pull never", "--network none", "--cap-drop ALL",
+                 "--security-opt no-new-privileges", f"HOME={CONTAINER_HOME}"):
+        assert flag in joined
+
+
+def test_podman_proxy_reads_its_network_json_and_uses_its_own_egress_network():
+    fake = FakeDocker(shape="podman")
+    proxy = CredentialProxyContainer("ANTHROPIC_API_KEY", runner=fake, eng=ENGINES["podman"])
+    with proxy:
+        pass
+    assert all(c[0] == "podman" for c in fake.calls)
+    run = next(c for c in fake.calls if c[1] == "run")
+    assert run[run.index("--allow") + 1] == "10.89.0.0/24"  # podman's `subnets` shape
+    creates = [c for c in fake.calls if c[1:3] == ["network", "create"]]
+    assert creates[0][-2:] == ["--internal", WORKER_NETWORK]
+    assert creates[1][1:] == ["network", "create", "seam-egress"]  # NOT internal
+    connect = next(c for c in fake.calls if c[1:3] == ["network", "connect"])
+    assert connect[1:] == ["network", "connect", "seam-egress", proxy.name]
+
+
+def test_podman_proxy_refuses_an_internal_egress_network():
+    fake = FakeDocker(shape="podman", networks={"seam-egress": True})
+    proxy = CredentialProxyContainer("ANTHROPIC_API_KEY", runner=fake, eng=ENGINES["podman"])
+    with pytest.raises(ProxyError, match="gives no egress"):
+        proxy.start()
+    assert fake.calls[-1][1:] == ["rm", "-f", proxy.name]
+
+
+def test_podman_image_build_sends_an_empty_context():
+    assert build_image_argv("img", eng=ENGINES["podman"], empty_dir="/e") == [
+        "podman", "build", "-t", "img", "-f", "-", "/e"]
 
 
 @needs_docker

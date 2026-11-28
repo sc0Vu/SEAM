@@ -74,6 +74,10 @@ through the proxy up to that cap.
 - macOS or Linux (not Windows), Python ≥ 3.11
 - Docker (on macOS, e.g. [Colima](https://github.com/abiosoft/colima)). Colima shares
   only `$HOME` with containers, so keep repos and state dirs under `$HOME`.
+  Podman also works: pass `--runtime podman` to `plan`, `run` and `image build`, or
+  export `SEAM_CONTAINER_RUNTIME=podman`. Podman support is unit-tested but has not
+  had a real-agent run yet; `run` checks the proxy and the network isolation before
+  any agent starts, so a gap shows up there rather than mid-run.
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) on the host (the reviewer
   uses your normal `claude` login).
 - One credential for the agents, as an environment variable — **exactly one** of:

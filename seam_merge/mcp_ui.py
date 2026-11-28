@@ -206,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="a repo clone the page may plan or run on (repeatable)")
     p.add_argument("--max-budget-usd", type=float, default=5.0,
                    help="the most one run or plan may spend (enforced by seam-mcp)")
+    p.add_argument("--runtime", help="container engine for plan/run jobs (passed to seam-mcp)")
     p.add_argument("--port", type=int, default=0, help="default: any free port")
     p.add_argument("--no-browser", action="store_true", help="only print the URL")
     a = p.parse_args(argv)
@@ -213,6 +214,8 @@ def main(argv: list[str] | None = None) -> int:
                 "--state-dir", a.state_dir, "--max-budget-usd", str(a.max_budget_usd)]
     for repo in a.repo:
         mcp_argv += ["--repo", repo]
+    if a.runtime:
+        mcp_argv += ["--runtime", a.runtime]
     serve(mcp_argv, a.port, not a.no_browser)
     return 0
 

@@ -63,6 +63,11 @@ class Config:
     state_dir: Path
     repos: tuple[Path, ...]
     max_budget_usd: float = 5.0
+    runtime: str | None = None  # container engine for plan/run jobs (None: seam's default)
+
+    def sandbox_args(self) -> list[str]:
+        """The sandbox flags every plan/run job gets: fixed here, never by a client."""
+        return ["--runtime", self.runtime] if self.runtime else []
 
     @property
     def plans(self) -> Path:
@@ -257,7 +262,7 @@ def draft_plan(cfg: Config, args: dict) -> str:
     cfg.plans.mkdir(parents=True, exist_ok=True)
     argv = ["plan", "--state-dir", str(cfg.state_dir), "--repo", str(repo),
             "--goal", goal, "--out", str(out), "--budget-usd", str(budget),
-            "--target", _target(args)]
+            "--target", _target(args), *cfg.sandbox_args()]
     if "base" in args:
         # A saved plan by name, never a path: the client stays inside the plans dir.
         base = _plan_path(cfg, _name(args, "base"))
@@ -282,7 +287,7 @@ def run(cfg: Config, args: dict) -> str:
     if writer:
         raise ToolError(f"the state dir is busy ({writer}); poll `status` until it is free")
     argv = ["run", "--state-dir", str(cfg.state_dir), "--repo", str(repo),
-            "--budget-usd", str(budget), "--target", _target(args)]
+            "--budget-usd", str(budget), "--target", _target(args), *cfg.sandbox_args()]
     if "plan" in args:
         argv += ["--plan", str(_plan_path(cfg, _name(args, "plan")))]
         if not Path(argv[-1]).exists():
@@ -464,8 +469,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="a repo clone the client may plan or run on (repeatable)")
     p.add_argument("--max-budget-usd", type=float, default=5.0,
                    help="the most one run or plan may spend")
+    p.add_argument("--runtime", choices=sorted(cli.ENGINES),
+                   help="container engine for plan/run jobs")
     a = p.parse_args(argv)
-    cfg = Config(a.state_dir, tuple(a.repo), a.max_budget_usd)
+    cfg = Config(a.state_dir, tuple(a.repo), a.max_budget_usd, a.runtime)
     print(f"seam-mcp: state dir {cfg.state_dir}, repos {[str(r) for r in cfg.repos]}, "
           f"cap ${cfg.max_budget_usd:.2f}", file=sys.stderr)
     serve(cfg)

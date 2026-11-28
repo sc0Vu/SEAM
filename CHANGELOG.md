@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Podman as the container engine**: `--runtime podman` on `plan`, `run` and
+  `image build` (or `SEAM_CONTAINER_RUNTIME=podman`). Rootless Podman maps the host
+  user with `--userns keep-id`; the proxy gets egress through a SEAM-made
+  `seam-egress` network. Unit-tested; no real-agent run on Podman yet.
 - **`seam-ui`**: a local web page for trying every `seam-mcp` tool by hand: draft,
   review and edit plans, run, watch jobs, inspect tasks and rule on escalations. It
   drives a real `seam-mcp` child over stdio with the same launch limits. It listens on

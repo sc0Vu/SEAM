@@ -654,6 +654,21 @@ failing test) is open work.
   work dir (workers, the planner, test runs) runs as the host `uid:gid`
   (`sandbox.docker.host_user`) with `HOME=/tmp`, since that uid has no home in the
   image. A real-container test checks the write and the resulting file owner.
+  Rootless Podman differs: `--user <host uid>` there is a subordinate uid that cannot
+  write the mount, so Podman containers use `--userns keep-id` instead
+  (`Engine.user_args`).
+- **Container engines — Docker and Podman.** Every call goes through the engine's
+  CLI, so a docker-compatible engine is an `Engine` record in `sandbox/docker.py`
+  (`--runtime`, or `$SEAM_CONTAINER_RUNTIME`). Each isolation flag SEAM relies on
+  (`--network none`, `--internal`, `--cap-drop ALL`, `no-new-privileges`, memory/pids
+  caps, `--pull never`) means the same in both. They differ in three places: the
+  host-user mapping (above), the network that gives the proxy egress (docker's
+  `bridge`; for Podman a SEAM-made, non-internal `seam-egress`, since rootless
+  Podman's default network cannot be relied on), and `network inspect` output (read as
+  JSON in either shape). The image builds with `-f -` and an empty context on Podman.
+  Podman is unit-tested only. The preflight proxy and egress check (§10) runs on
+  either engine before any agent starts. Engines outside the docker CLI dialect
+  (Apple `container`) are not supported.
 - **Predicted file_scope can be wrong** — the scope-expansion protocol (§5) is what
   keeps invariant 2 true when a prediction misses; watch how often it fires.
 

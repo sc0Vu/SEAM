@@ -1,4 +1,7 @@
-"""Docker sandbox: one throwaway container per command (invariant 10).
+"""Container sandbox: one throwaway container per command (invariant 10).
+
+Docker by default; any docker-compatible engine described by an `Engine` (Podman)
+works the same way, since every call goes through that engine's CLI.
 
 The container gets the work directory mounted at /work and nothing else from the
 host: no capabilities, no privilege escalation, capped memory/pids, and by default no
@@ -11,12 +14,15 @@ worker container (invariant 13).
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from seam_merge.engine.errors import SeamError
@@ -32,6 +38,54 @@ PROXY_PORT = 8080
 # package may live anywhere. The source holds no secret.
 PROXY_SCRIPT = Path(__file__).with_name("proxy.py")
 CONTAINER_HOME = "/tmp"  # writable for any uid; HOME when running as the host user
+
+
+@dataclass(frozen=True)
+class Engine:
+    """A docker-compatible container CLI, and the few places it differs from docker.
+
+    Every isolation flag SEAM relies on (`--network none`/`--internal`, `--cap-drop
+    ALL`, `no-new-privileges`, memory/pids caps, `--pull never`) means the same in each
+    engine listed here; what differs is how the host user is mapped, which network
+    gives the proxy egress, and how a build reads a Dockerfile from stdin.
+    """
+
+    name: str
+    exe: str
+    egress_network: str  # a normal (non-internal) network the proxy joins for egress
+    create_egress: bool  # SEAM creates `egress_network` if it is missing
+    keep_id: bool  # Linux: map the host uid with `--userns keep-id`, not `--user`
+    start_hint: str  # shown when the engine is not reachable
+
+    def user_args(self, platform: str = sys.platform) -> dict[str, str | None]:
+        """`DockerSandbox` keyword args that let a container write the host's work
+        dirs: docker runs as the host uid on Linux (`host_user`); rootless Podman
+        instead maps the host uid into the container with `--userns keep-id` (a plain
+        `--user` there maps to a subordinate uid that cannot write the bind mount).
+        macOS engines map ownership in their file sharing, so nothing is needed."""
+        if not platform.startswith("linux"):
+            return {"user": None, "userns": None}
+        if self.keep_id:
+            return {"user": None, "userns": "keep-id"}
+        return {"user": host_user(platform), "userns": None}
+
+
+ENGINES = {
+    "docker": Engine("docker", "docker", "bridge", False, False,
+                     "is the docker daemon running (colima start?)"),
+    "podman": Engine("podman", "podman", "seam-egress", True, True,
+                     "is podman set up (podman machine start, on macOS)?"),
+}
+DEFAULT_ENGINE = "docker"
+ENGINE_ENV = "SEAM_CONTAINER_RUNTIME"  # default for --runtime
+
+
+def engine(name: str | None = None) -> Engine:
+    """The engine named `name`, else `$SEAM_CONTAINER_RUNTIME`, else docker."""
+    name = name or os.environ.get(ENGINE_ENV) or DEFAULT_ENGINE
+    if name not in ENGINES:
+        raise SeamError(f"unknown container runtime {name!r}; one of {sorted(ENGINES)}")
+    return ENGINES[name]
 
 
 def host_user(platform: str = sys.platform) -> str | None:
@@ -68,13 +122,17 @@ class DockerSandbox:
         readonly: tuple[str, ...] = (),
         user: str | None = None,
         env_values: dict[str, str] | None = None,
+        userns: str | None = None,
     ) -> None:
         """`readonly`: paths under the work dir re-mounted read-only (e.g. a worktree's
         `.git` file, so a worker cannot repoint host git at a hostile config).
         `env_names` pass host env vars through by name; `env_values` set fixed values,
         which appear in argv, so they must never be secrets (placeholders, URLs).
         `user`: run as this uid:gid (see `host_user`); HOME then defaults to a
-        directory any uid can write, since that uid has no home in the image."""
+        directory any uid can write, since that uid has no home in the image.
+        `userns`: a user-namespace mode (`keep-id` for rootless Podman), which, like
+        `user`, makes HOME such a directory.
+        `docker`: the engine's executable (`Engine.exe`)."""
         self.image = image
         self.memory = memory
         self.pids_limit = pids_limit
@@ -84,6 +142,7 @@ class DockerSandbox:
         self.readonly = readonly
         self.user = user
         self.env_values = dict(env_values or {})
+        self.userns = userns
 
     def command(self, cmd: str, workdir: Path, name: str) -> list[str]:
         """The full `docker run` argv for `cmd` (exposed so the flags are testable)."""
@@ -106,8 +165,10 @@ class DockerSandbox:
             argv += ["-e", f"{k}={v}"]
         if self.user:
             argv += ["--user", self.user]
-            if "HOME" not in self.env_values:
-                argv += ["-e", f"HOME={CONTAINER_HOME}"]
+        if self.userns:
+            argv += ["--userns", self.userns]
+        if (self.user or self.userns) and "HOME" not in self.env_values:
+            argv += ["-e", f"HOME={CONTAINER_HOME}"]
         return [*argv, "-w", "/work", self.image, "sh", "-c", cmd]
 
     def run(self, cmd: str, workdir: Path, timeout: float) -> RunResult:
@@ -126,24 +187,34 @@ class DockerSandbox:
 
 
 class ImageBuildFailed(SeamError):
-    """`docker build` of the sandbox image failed; its output was already shown."""
+    """The image build failed; its output was already shown."""
 
 
-def build_image_argv(tag: str = DEFAULT_IMAGE, claude_code_version: str | None = None) -> list[str]:
-    """`docker build` argv for the sandbox image. The Dockerfile is fed on stdin with
-    no build context, so nothing from the host directory is sent to the daemon."""
-    argv = ["docker", "build", "-t", tag]
+def build_image_argv(tag: str = DEFAULT_IMAGE, claude_code_version: str | None = None,
+                     eng: Engine | None = None, empty_dir: str | None = None) -> list[str]:
+    """Build argv for the sandbox image. The Dockerfile is fed on stdin with no build
+    context (docker's `-`), or for engines without that form `-f -` with `empty_dir`
+    as the context, so nothing from the host directory is sent to the builder."""
+    eng = eng or ENGINES[DEFAULT_ENGINE]
+    argv = [eng.exe, "build", "-t", tag]
     if claude_code_version:
         argv += ["--build-arg", f"CLAUDE_CODE_VERSION={claude_code_version}"]
-    return [*argv, "-"]
+    if eng.name == "docker":
+        return [*argv, "-"]
+    if empty_dir is None:
+        raise ValueError("empty_dir is required for this engine")
+    return [*argv, "-f", "-", empty_dir]
 
 
-def build_image(tag: str = DEFAULT_IMAGE, claude_code_version: str | None = None) -> None:
+def build_image(tag: str = DEFAULT_IMAGE, claude_code_version: str | None = None,
+                eng: Engine | None = None) -> None:
     """Build the sandbox image locally from the packaged Dockerfile. Built on the
     user's machine, never pulled: SEAM runs containers with `--pull never`."""
-    with DOCKERFILE.open("rb") as dockerfile:
-        if subprocess.run(build_image_argv(tag, claude_code_version), stdin=dockerfile).returncode:
-            raise ImageBuildFailed(f"docker build of {tag!r} failed (output above)")
+    eng = eng or ENGINES[DEFAULT_ENGINE]
+    with DOCKERFILE.open("rb") as dockerfile, tempfile.TemporaryDirectory() as empty:
+        if subprocess.run(build_image_argv(tag, claude_code_version, eng, empty),
+                          stdin=dockerfile).returncode:
+            raise ImageBuildFailed(f"{eng.name} build of {tag!r} failed (output above)")
 
 
 class ProxyError(SeamError):
@@ -171,15 +242,18 @@ class CredentialProxyContainer:
         script: Path = PROXY_SCRIPT,
         runner: Runner = subprocess.run,
         token_cap: int | None = None,
+        eng: Engine | None = None,
     ) -> None:
         """`token_cap`: metered tokens the proxy forwards before it refuses
-        generation (None = no cap); it covers every agent that uses this proxy."""
+        generation (None = no cap); it covers every agent that uses this proxy.
+        `eng`: the container engine; its executable overrides `docker`."""
         if credential_env not in CREDENTIAL_KINDS:
             raise ProxyError(f"unknown credential {credential_env!r}")
         self.kind = CREDENTIAL_KINDS[credential_env]
         self.image = image
         self.network = network
-        self.docker = docker
+        self.engine = eng or ENGINES[DEFAULT_ENGINE]
+        self.docker = self.engine.exe if eng else docker
         self.script = Path(script).resolve()
         self.runner = runner
         self.token_cap = token_cap
@@ -207,21 +281,54 @@ class CredentialProxyContainer:
     def _docker(self, *args: str) -> subprocess.CompletedProcess[str]:
         return self.runner([self.docker, *args], capture_output=True, text=True)
 
+    def _network_info(self, name: str) -> tuple[bool, list[str]] | None:
+        """(internal, subnets) of network `name`, or None if it does not exist.
+
+        Read from `network inspect`'s JSON, whose shape differs by engine: docker
+        has `Internal` and `IPAM.Config[].Subnet`, Podman `internal` and
+        `subnets[].subnet`."""
+        info = self._docker("network", "inspect", name)
+        if info.returncode != 0:
+            return None
+        try:
+            data = json.loads(info.stdout)
+            net = data[0] if isinstance(data, list) else data
+        except (ValueError, IndexError, KeyError) as e:
+            raise ProxyError(f"cannot read network {name}: {e}") from None
+        internal = bool(net.get("Internal", net.get("internal", False)))
+        configs = (net.get("IPAM") or {}).get("Config") or net.get("subnets") or []
+        subnets = [c.get("Subnet") or c.get("subnet") for c in configs]
+        return internal, [s for s in subnets if s]
+
     def _ensure_network(self) -> list[str]:
-        if self._docker("network", "inspect", self.network).returncode != 0:
+        if self._network_info(self.network) is None:
             made = self._docker("network", "create", "--internal", self.network)
             if made.returncode != 0:
                 raise ProxyError(f"cannot create network {self.network}: {made.stderr}")
-        info = self._docker("network", "inspect", "-f",
-                            "{{.Internal}} {{range .IPAM.Config}}{{.Subnet}} {{end}}",
-                            self.network)
-        internal, *subnets = info.stdout.split()
-        if internal != "true":
+        info = self._network_info(self.network)
+        if info is None:
+            raise ProxyError(f"network {self.network} vanished after creating it")
+        internal, subnets = info
+        if not internal:
             raise ProxyError(f"network {self.network} exists but is not --internal; "
-                             f"remove it (docker network rm {self.network})")
+                             f"remove it ({self.docker} network rm {self.network})")
         if not subnets:
             raise ProxyError(f"network {self.network} has no subnet")
         return subnets
+
+    def _ensure_egress(self) -> str:
+        """The network that gives the proxy (and only the proxy) a route out."""
+        name = self.engine.egress_network
+        if self.engine.create_egress:
+            info = self._network_info(name)
+            if info is None:
+                made = self._docker("network", "create", name)
+                if made.returncode != 0:
+                    raise ProxyError(f"cannot create network {name}: {made.stderr}")
+            elif info[0]:
+                raise ProxyError(f"network {name} is --internal, so it gives no egress; "
+                                 f"remove it ({self.docker} network rm {name})")
+        return name
 
     def argv(self, subnets: list[str]) -> list[str]:
         """The proxy's `docker run` argv (exposed so its flags are testable)."""
@@ -246,7 +353,12 @@ class CredentialProxyContainer:
         if ran.returncode != 0:
             raise ProxyError(f"cannot start proxy: {ran.stderr}")
         self.started = True
-        linked = self._docker("network", "connect", "bridge", self.name)
+        try:
+            egress = self._ensure_egress()
+        except ProxyError:
+            self.stop()
+            raise
+        linked = self._docker("network", "connect", egress, self.name)
         if linked.returncode != 0:
             self.stop()
             raise ProxyError(f"cannot give proxy egress: {linked.stderr}")

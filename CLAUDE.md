@@ -109,6 +109,7 @@ seam amend --from-goal <id> --plan <new.json>  # change a goal's direction
 seam image build                            # build the sandbox image (once)
 seam proposals [--out goal.txt]             # draft a goal from workers' proposals
 seam-ui --state-dir <d> --repo <clone>      # local page to try every seam-mcp tool
+seam plan|run ... --runtime podman          # container engine (default docker)
 pytest && ruff check .                      # test + lint gate (use .venv/bin/)
 ```
 All but `image build` take `--state-dir` (default `./.seam`). The real-agent v1 run is
