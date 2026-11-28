@@ -152,6 +152,7 @@ and free the branch: `git commit --allow-empty -m "initial commit" && git checko
 | `seam run --repo R --plan plan.json` | load the plan and run the team until nothing more can progress |
 | `seam run --repo R` | resume the tasks already in the state dir |
 | `seam add-goal --plan plan.json` | load a plan without running it |
+| `seam evaluate --repo R --plan plan.json [--out e.json]` | judge a plan on the merged target: each merged task's acceptance test runs there in the sandbox; lists what is broken, not done or unchecked, plus untested tasks and workers' proposals (no model calls) |
 | `seam status` | task states, the merge slot and queue, escalations, cost and tokens |
 | `seam proposals [--out goal.txt]` | draft a goal from the bugs workers set aside instead of fixing out of scope; agent-written, so read it before `seam plan` |
 | `seam inspect --task N` | one task: branch, diff, every run with its cost, rejection notes |

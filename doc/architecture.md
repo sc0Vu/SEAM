@@ -1332,7 +1332,18 @@ plan_k ─▶ run ─▶ escalation? ─yes─▶ PAUSE for a human ruling (§3)
            DONE
 ```
 
-- **Evaluate.** A fresh-context evaluator, not the lead or any worker, checks the
+- **Evaluate.** *Built, deterministic part* (`coordinator/evaluate.py`, `seam
+  evaluate`, 2026-11-29): the target commit is exported and every merged task's
+  acceptance test runs there in the sandbox (no network, no model call). Gaps:
+  `broken` (merged, acceptance fails, with the failure), `not done` (the task's
+  state, or never loaded), `unchecked` (the test could not run), and, not blocking,
+  `untested` (merged with no acceptance test) and `proposal` (a worker's set-aside
+  work, its own words). Complete = no broken, not-done or unchecked gap.
+  `revision_goal` turns the gaps into the planner's next instruction (passing work
+  left out, proposals marked unverified); `--out` writes it all as JSON. Not built
+  yet: the model-based judgment below.
+
+  A fresh-context evaluator, not the lead or any worker, checks the
   merged tree against the spec. It runs every merged task's acceptance scenario in
   the sandbox and reports, with evidence, what is missing, broken, or worth
   improving. Worker proposals (§2) and review rejection notes are inputs. Gaps it

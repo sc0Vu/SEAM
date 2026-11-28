@@ -1,5 +1,5 @@
-"""SEAM entrypoint: clarify | plan | add-goal | amend | run | status | inspect | resolve |
-rework | rereview | cancel.
+"""SEAM entrypoint: clarify | plan | add-goal | amend | run | evaluate | status | inspect |
+resolve | rework | rereview | cancel.
 
 The only place that prints or exits; everything below raises typed exceptions.
 """
@@ -28,6 +28,7 @@ from seam_merge.coordinator.clarify import (
     parse_stack,
     with_stack,
 )
+from seam_merge.coordinator.evaluate import TaskProgress, evaluate
 from seam_merge.coordinator.lead import Budget, Lead, Plan, PlanError, goal_budget, load_plan
 from seam_merge.coordinator.plan_checks import check_test_cmds, plan_changes
 from seam_merge.coordinator.revision import TrimmedBase, trim_base
@@ -313,6 +314,51 @@ def plan_goal(args: argparse.Namespace) -> tuple[str, list[dict] | None, tuple[s
     if args.goal:
         goal_text = f"{goal_text}\n\nAlso: {args.goal.strip()}"
     return decided_goal(goal_text, clar), decisions_record(clar), clar.stack
+
+
+def plan_progress(state_dir: Path, goal: str) -> dict[str, TaskProgress]:
+    """Each plan key's latest task under `goal` in the state dir: its state and the
+    proposals its worker set aside. Empty when the state dir or the goal is absent."""
+    db = state_dir / "seam.sqlite"
+    if not db.exists():
+        return {}
+    store = TaskStore(db)
+    try:
+        tasks = sorted((t for t in store.list()
+                        if t.spec.goal_id == goal and t.spec.plan_key), key=lambda t: t.id)
+        return {t.spec.plan_key: TaskProgress(str(t.state), tuple(t.proposals)) for t in tasks}
+    finally:
+        store.close()
+
+
+def cmd_evaluate(args: argparse.Namespace) -> None:
+    """Judge a plan on the merged target (doc §15.2): run each merged task's
+    acceptance test there in the sandbox and list the gaps. No model calls."""
+    plan = load_plan(args.plan)
+    goal = args.goal or plan.goal
+    repo = GitRepo(args.repo)
+    if not repo.has_commit(args.target):
+        raise PreflightError(f"{args.target!r} has no commits: nothing has merged yet")
+    progress = plan_progress(args.state_dir, goal)
+    preflight_sandbox(args, sandbox_for(args))
+    scratch = args.state_dir / "tmp"
+    scratch.mkdir(parents=True, exist_ok=True)
+    sha = repo.rev_parse(args.target)
+    with tempfile.TemporaryDirectory(prefix="seam-eval-", dir=scratch) as d:
+        repo.export(sha, Path(d))
+        ev = evaluate(load_plan(args.plan), progress, Path(d), sandbox_for(args),
+                      target=f"{args.target}@{sha[:10]}")
+    print(f"evaluated goal {goal!r} on {ev.target}: {len(plan.tasks)} task(s)")
+    if ev.passed:
+        print(f"  acceptance passes: {', '.join(ev.passed)}")
+    for g in ev.gaps:
+        print(f"  {g.kind.upper()} {g.task}: {g.detail}")
+    blocking = [g for g in ev.gaps if g.kind in ("broken", "not done", "unchecked")]
+    print("\nCOMPLETE: every task merged and its acceptance passes on the merged tree"
+          if ev.complete else f"\nNOT COMPLETE: {len(blocking)} gap(s) to close")
+    if args.out:
+        Path(args.out).write_text(json.dumps(ev.to_dict(), indent=2) + "\n")
+        print(f"wrote {args.out}")
 
 
 def cmd_clarify(args: argparse.Namespace) -> None:
@@ -831,6 +877,19 @@ def parser() -> argparse.ArgumentParser:
     common(pr)
     pr.add_argument("--out", help="write the draft goal here (default: print it)")
     pr.set_defaults(func=cmd_proposals)
+
+    ev = sub.add_parser("evaluate", help="judge a plan on the merged target: acceptance "
+                                         "tests and gaps (no model calls)")
+    common(ev)
+    ev.add_argument("--repo", required=True, type=lambda s: Path(s).expanduser().resolve())
+    ev.add_argument("--plan", required=True, help="the plan whose tasks were run")
+    ev.add_argument("--goal", help="the goal id it was loaded as (default: the plan's)")
+    ev.add_argument("--target", default="main")
+    ev.add_argument("--image", default=DEFAULT_IMAGE)
+    runtime(ev)
+    unsafe_host(ev)
+    ev.add_argument("--out", help="also write the evaluation as JSON here")
+    ev.set_defaults(func=cmd_evaluate)
 
     s = sub.add_parser("status", help="task states, merge queue, escalations")
     common(s)

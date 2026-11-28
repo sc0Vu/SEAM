@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`seam evaluate`**: judges a plan on the merged target. Each merged task's
+  acceptance test runs on the merged tree in the sandbox; the report lists what is
+  broken (with the failure), not done (the task's state), unchecked, untested, and
+  what workers proposed, says whether the plan is complete, and writes the next
+  revision goal. No model calls.
 - **Fix (`--unsafe-host`):** on hosts with `python3` but no `python` (macOS), every
   `python -m pytest` (suite, claim and acceptance checks) failed with exit 127. Host
   commands now get a `python` link to `python3` when `python` is missing.
