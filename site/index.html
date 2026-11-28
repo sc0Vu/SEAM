@@ -11,12 +11,16 @@
   --bg: #fbfbfa; --fg: #1d2129; --muted: #5b6270; --line: #e3e5e8; --card: #ffffff;
   --accent: #2f6fdf; --accent-soft: #e8f0fd; --ok: #1f8a4c; --ok-soft: #e6f4ec;
   --warn: #a86400; --warn-soft: #fbf1e1; --code: #f2f3f5;
+  --accent2: #7c4dde; --glow: rgba(47, 111, 223, 0.16); --grid: rgba(29, 33, 41, 0.05);
+  --term: #101418; --term-fg: #d8dee6; --on-accent: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0f1216; --fg: #e6e8eb; --muted: #9aa3ae; --line: #262b33; --card: #161a20;
     --accent: #6f9cf0; --accent-soft: #1a2638; --ok: #4fc183; --ok-soft: #14271d;
     --warn: #e0a64a; --warn-soft: #2a2114; --code: #1c2128;
+    --accent2: #a98bf5; --glow: rgba(111, 156, 240, 0.18); --grid: rgba(230, 232, 235, 0.05);
+    --term: #0b0e12; --term-fg: #d8dee6; --on-accent: #0b1020;
   }
 }
 * { box-sizing: border-box; }
@@ -29,16 +33,68 @@ a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; }
 code { background: var(--code); padding: 0.1em 0.35em; border-radius: 4px; }
-pre { background: var(--code); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.5; }
+pre { background: var(--term); color: var(--term-fg); padding: 34px 16px 14px; border-radius: 10px;
+  overflow-x: auto; line-height: 1.55; position: relative; border: 1px solid var(--line); }
+pre::before {  /* terminal window dots */
+  content: ""; position: absolute; top: 12px; left: 14px; width: 10px; height: 10px; border-radius: 50%;
+  background: #ff5f57; box-shadow: 16px 0 0 #febc2e, 32px 0 0 #28c840;
+}
 pre code { background: none; padding: 0; }
 .wrap { max-width: 880px; margin: 0 auto; padding: 0 16px; }
-header.top { border-bottom: 1px solid var(--line); }
+header.top {
+  border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  -webkit-backdrop-filter: saturate(1.4) blur(10px); backdrop-filter: saturate(1.4) blur(10px);
+}
 header.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; }
-.brand { font-weight: 700; letter-spacing: 0.04em; color: var(--fg); }
+.brand { font-weight: 800; letter-spacing: 0.08em; color: var(--fg); display: inline-flex; align-items: center; gap: 8px; }
+.brand svg { display: block; }
 nav a { margin-left: 18px; color: var(--muted); font-size: 0.95em; }
 nav a:first-child { margin-left: 0; }
-.hero { padding-top: 64px; padding-bottom: 40px; }
-.hero h1 { font-size: clamp(2rem, 5vw, 2.9rem); line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.01em; }
+.herowrap { position: relative; overflow: hidden; }
+.herowrap::before {  /* soft glow and a faint grid behind the hero */
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(600px 300px at 78% 30%, var(--glow), transparent 70%),
+    radial-gradient(420px 260px at 10% 0%, color-mix(in srgb, var(--accent2) 14%, transparent), transparent 70%),
+    linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 32px 32px,
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 32px 32px;
+  mask-image: linear-gradient(to bottom, black 55%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, black 55%, transparent);
+}
+.hero { position: relative; padding-top: 64px; padding-bottom: 40px; display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 28px; align-items: center; max-width: 1040px; }
+.hero h1 { font-size: clamp(2.1rem, 5vw, 3.2rem); line-height: 1.08; margin: 0 0 12px; letter-spacing: -0.02em; }
+.hero h1 .seam {
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.seamviz { width: 100%; height: auto; display: block; }
+.seamviz .branch { fill: none; stroke-width: 3; stroke-linecap: round; opacity: 0.85; }
+.seamviz .flow { fill: none; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 6 22;
+  animation: flow 2.4s linear infinite; }
+.seamviz .main { fill: none; stroke: var(--fg); stroke-width: 5; stroke-linecap: round; }
+.seamviz .mainflow { fill: none; stroke: var(--bg); stroke-width: 2; stroke-dasharray: 4 18;
+  animation: flow 1.6s linear infinite; }
+.seamviz .gate { fill: var(--card); stroke: var(--accent); stroke-width: 2.5; }
+.seamviz text { font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--muted); }
+.seamviz .gatepulse { fill: none; stroke: var(--accent); stroke-width: 2; transform-origin: 236px 110px;
+  animation: pulse 2.4s ease-out infinite; }
+@keyframes flow { to { stroke-dashoffset: -112; } }
+@keyframes pulse { from { opacity: 0.7; transform: scale(1); } to { opacity: 0; transform: scale(1.9); } }
+@media (prefers-reduced-motion: reduce) {
+  .seamviz .flow, .seamviz .mainflow, .seamviz .gatepulse { animation: none; }
+  .card { transition: none; }
+}
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 6px auto 0;
+  max-width: 1040px; padding: 0 16px 44px; position: relative; }
+.stat { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px;
+  background: color-mix(in srgb, var(--card) 88%, transparent); }
+.stat b { display: block; font-size: 1.55rem; letter-spacing: -0.02em; line-height: 1.2;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.stat span { color: var(--muted); font-size: 0.86em; line-height: 1.35; display: block; margin-top: 4px; }
+.stats .note { grid-column: 1 / -1; color: var(--muted); font-size: 0.82em; margin: 0; }
 .hero .tag { color: var(--muted); font-size: 1.15em; margin: 0 0 24px; }
 .hero p.lede { font-size: 1.08em; max-width: 680px; }
 .status {
@@ -50,18 +106,28 @@ nav a:first-child { margin-left: 0; }
   display: inline-block; padding: 10px 16px; border-radius: 8px; font-weight: 600;
   border: 1px solid var(--line); color: var(--fg); background: var(--card);
 }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn:hover { text-decoration: none; filter: brightness(1.05); }
 section { padding: 36px 0; border-top: 1px solid var(--line); }
-section h2 { font-size: 1.5rem; margin: 0 0 14px; }
+section h2 { font-size: 1.6rem; margin: 0 0 14px; letter-spacing: -0.01em; }
+section h2::before {  /* a small numbered eyebrow above each section title */
+  counter-increment: sec; content: counter(sec, decimal-leading-zero);
+  display: block; font-size: 0.72rem; letter-spacing: 0.14em; font-weight: 700;
+  color: var(--accent2); margin-bottom: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+main { counter-reset: sec; }
 section > .wrap > p { max-width: 720px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 18px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px;
+  transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
+.card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  box-shadow: 0 8px 24px -12px var(--glow); }
 .card h3 { margin: 0 0 6px; font-size: 1.02rem; }
 .card p { margin: 0; color: var(--muted); font-size: 0.95em; }
 .flow { margin-top: 18px; display: flex; flex-direction: column; align-items: stretch; gap: 0; }
 .stage {
-  background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px;
+  border-left: 3px solid var(--accent);
   display: grid; grid-template-columns: 150px 1fr; gap: 12px; align-items: baseline;
 }
 .stage b { color: var(--accent); font-size: 0.9em; letter-spacing: 0.05em; }
@@ -86,6 +152,11 @@ th { color: var(--muted); font-weight: 600; font-size: 0.85em; text-transform: u
 .caveats ul { margin: 0; padding-left: 20px; }
 .caveats li { margin: 4px 0; }
 footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--muted); font-size: 0.9em; }
+@media (max-width: 860px) {
+  .hero { grid-template-columns: 1fr; }
+  .seamviz { max-width: 460px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 560px) {
   nav a.opt { display: none; }
   .stage { grid-template-columns: 1fr; gap: 2px; }
@@ -98,7 +169,7 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
 
 <header class="top">
   <div class="wrap">
-    <span class="brand">SEAM</span>
+    <span class="brand"><svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><path d="M8 9c6 0 8 7 8 7s2 7 8 7M8 23c6 0 8-7 8-7" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>SEAM</span>
     <nav>
       <a class="opt" href="#how">How it works</a>
       <a class="opt" href="#drive">Drive it</a>
@@ -112,9 +183,11 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
 </header>
 
 <main>
+<div class="herowrap">
 <div class="wrap hero">
+  <div>
   <div class="status">Research prototype · results are early, see below</div>
-  <h1>Many agents, one codebase, one seam.</h1>
+  <h1>Many agents, one codebase, <span class="seam">one seam.</span></h1>
   <p class="tag">SEAM — Software Engineering Agent Merge</p>
   <p class="lede">SEAM runs several coding agents on one goal in parallel and integrates
   their work into one real git repository. Its focus is the part most multi-agent coders
@@ -125,6 +198,37 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
     <a class="btn primary" href="https://github.com/sc0Vu/SEAM">View on GitHub</a>
     <a class="btn" href="https://github.com/sc0Vu/SEAM/blob/main/doc/architecture.md">Read the design</a>
   </div>
+  </div>
+  <svg class="seamviz" viewBox="0 0 420 220" role="img"
+       aria-label="Four agents' branches flow through one review-and-test gate into a single main line">
+    <title>Many agents, one seam</title>
+    <g>
+      <path class="branch" stroke="#2f6fdf" d="M14 30 C110 30 150 104 222 108"/>
+      <path class="branch" stroke="#7c4dde" d="M14 82 C110 82 150 106 222 109"/>
+      <path class="branch" stroke="#1f8a4c" d="M14 138 C110 138 150 114 222 111"/>
+      <path class="branch" stroke="#d9822b" d="M14 190 C110 190 150 116 222 112"/>
+      <path class="flow" stroke="#2f6fdf" d="M14 30 C110 30 150 104 222 108"/>
+      <path class="flow" stroke="#7c4dde" d="M14 82 C110 82 150 106 222 109" style="animation-delay:-.6s"/>
+      <path class="flow" stroke="#1f8a4c" d="M14 138 C110 138 150 114 222 111" style="animation-delay:-1.2s"/>
+      <path class="flow" stroke="#d9822b" d="M14 190 C110 190 150 116 222 112" style="animation-delay:-1.8s"/>
+    </g>
+    <path class="main" d="M252 110 H408"/>
+    <path class="mainflow" d="M252 110 H408"/>
+    <circle class="gatepulse" cx="236" cy="110" r="16"/>
+    <rect class="gate" x="220" y="94" width="32" height="32" rx="7" transform="rotate(45 236 110)"/>
+    <text x="14" y="18">worker 1</text><text x="14" y="70">worker 2</text>
+    <text x="14" y="126">worker 3</text><text x="14" y="178">worker 4</text>
+    <text x="206" y="152">review + full suite</text>
+    <text x="346" y="98">main</text>
+  </svg>
+</div>
+<div class="stats">
+  <div class="stat"><b>8 / 8</b><span>independent features merged on boltons, 807 tests green</span></div>
+  <div class="stat"><b>27 / 27</b><span>maintainers' hidden tests pass where SEAM's work merged</span></div>
+  <div class="stat"><b>1 of 38</b><span>real-code tasks escalated, and that one falsely</span></div>
+  <div class="stat"><b>2 rounds</b><span>first build loop: a hidden test caught a bug, the loop fixed it (≈ $0.13)</span></div>
+  <p class="note">Small samples, one to three runs each, mostly on one library. <a href="#results">What these do not show.</a></p>
+</div>
 </div>
 
 <section id="guarantees">
