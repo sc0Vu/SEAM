@@ -103,8 +103,10 @@ const SPENDS = new Set(["draft_plan", "run"]);
 const RULINGS = new Set(["resolve", "rework", "rereview", "cancel", "amend"]);
 let TOOLS = {}, current = null, timer = null;
 const $ = (id) => document.getElementById(id);
-const el = (tag, props = {}, kids = []) => {
+const el = (tag, { dataset, ...props } = {}, kids = []) => {
+  // `dataset` is read-only on elements: copy its keys instead of assigning it.
   const n = Object.assign(document.createElement(tag), props);
+  if (dataset) Object.assign(n.dataset, dataset);
   for (const k of [].concat(kids)) n.append(k);
   return n;
 };
