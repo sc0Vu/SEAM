@@ -652,7 +652,7 @@ TOOLS = [
                          "suite_cmd": {"type": "string",
                                        "description": "the FULL test suite command"}},
           "required": ["budget_usd"]}, run),
-    Tool("list_jobs", "List background jobs (draft_plan, run), newest first: id, "
+    Tool("list_jobs", "List background jobs (clarify, draft_plan, run), newest first: id, "
          "state (running, finished, FAILED exit N), time of last output, and what the "
          "job is.", {"properties": {}}, list_jobs, read_only=True),
     Tool("job", "A background job's status and log tail; without `job`, list jobs.",

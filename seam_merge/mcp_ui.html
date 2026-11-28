@@ -101,7 +101,8 @@ pre.out.error { background: var(--err-bg); color: var(--err); }
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get("token") || "";
 const GROUPS = [
   ["Observe", ["status", "list_jobs", "job", "inspect", "environment"]],
-  ["Plan", ["list_plans", "clarify", "show_decisions", "draft_plan", "show_plan", "save_plan"]],
+  ["Plan", ["list_plans", "clarify", "show_decisions", "answer_decisions", "draft_plan", "show_plan",
+            "save_plan"]],
   ["Execute", ["run", "amend"]],
   ["Rulings", ["resolve", "rework", "rereview", "cancel"]],
 ];
@@ -318,7 +319,24 @@ function show(name, args, res) {
   if (name === "list_jobs" || (name === "job" && !args.job)) jobLinks(res.text, extra);
 }
 
+// A plan's tasks in a few lines: what each builds, its files, and what it waits for.
+// The full JSON is in the editor below, so the output box does not repeat it.
+function planSummary(text) {
+  let plan;
+  try { plan = JSON.parse(text); } catch { return text; }
+  const lines = [`goal: ${plan.goal}   ${(plan.tasks || []).length} task(s)`];
+  for (const t of plan.tasks || []) {
+    const after = (t.blocked_by || []).length ? `   after ${t.blocked_by.join(", ")}` : "";
+    lines.push(`- ${t.key}: ${(t.file_scope || []).join(", ")}${after}`);
+  }
+  if ((plan.stack || []).length) lines.push(`stack: ${plan.stack.join("; ")}`);
+  for (const d of plan.decisions || []) lines.push(`decided: ${d.question} ${d.chosen}${d.answered ? "" : " (default)"}`);
+  if (plan.planner_notes) lines.push("", `planner notes: ${plan.planner_notes}`);
+  return lines.join("\n");
+}
+
 function planEditor(planName, text, extra) {
+  $("out").textContent = planSummary(text);
   const area = el("textarea", { rows: 18, value: text });
   const as = el("input", { type: "text", value: planName });
   const save = el("button", { className: "primary", textContent: "Validate & save as" });
