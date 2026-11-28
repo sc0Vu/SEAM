@@ -1197,3 +1197,121 @@ picks the placeholder credential over a keychain login on macOS is unverified.
 **Other container engines** are not host mode: `--runtime podman` keeps every
 invariant (§9, Container engines).
 
+
+## 15. Spec-first planning and the build loop (designed; not built)
+
+**Constraints served:** invariant 7 (the lead owns the contract, and the contract
+is where SEAM's real-code failures came from, §12 replay), invariant 9 (escalations
+stay human), invariant 11 (everything bounded), and the per-goal budget cap. Two
+borrowed ideas, adapted rather than copied:
+- From google/elephant-goldfish-model: one context-rich *elephant* drafts, and
+  *goldfish* reviewers in fresh context see only the document. A review in the same
+  context as the draft is not independent. That is invariant 6, applied to plans.
+- From cursor/plugins pstack: settle questions a run can answer by running; ask the
+  human only for product or preference calls. Each unit of work ends in a verifiable
+  state, and "tests alone are not sufficient": each also needs a concrete scenario
+  with a pass condition.
+
+### 15.1 Planning pipeline
+
+```
+goal ─▶ CLARIFY ─▶ SPEC (elephant) ─▶ PLAN ─▶ GOLDFISH REVIEW ⟲ ─▶ human approves ─▶ run
+          │ decisions.json   spec.md      plan.json   findings; revise via --base
+          └─ product/preference questions to the human; empirical ones settled by probe
+```
+
+1. **Clarify.** The planner reads the repo (read-only, sandboxed, as today) and
+   returns `decisions`: open questions, each with options, a recommended default and
+   why. For "make a car racing game": 2D or 3D, offline or online, platform, input,
+   number of tracks, art style. Questions a probe can settle (does the repo already
+   have a renderer? which test runner?) are settled by the planner and recorded as
+   findings, not asked. The human answers in seam-ui or the CLI. An unanswered
+   question takes its recommended default, and the plan records that it did.
+2. **Spec (elephant).** Goal + answers → `spec.md`: what the product does, the
+   shared interfaces (the frozen contract of invariant 7), and non-goals. Claims about
+   existing behavior keep their claim probes (§12). Each plan task's `spec_ref`
+   names a spec section.
+3. **Plan.** Tasks as today, plus one field per task:
+   `acceptance`: a scenario and a pass predicate that a fresh-context evaluator can
+   check on the merged tree (e.g. "start the game headless, drive 600 frames with
+   throttle held: lap counter reaches 1, no exception"). `test_cmd` stays the task's
+   own tests. Acceptance is the evaluator's check, not the worker's.
+4. **Goldfish review.** N reviewers, each a separate model run in fresh context,
+   given only `spec.md`, the plan and the repo. No planner conversation. Lenses:
+   - *comprehension*: can the spec be followed without the conversation that made it;
+   - *contract vs existing behavior*: does the spec change public behavior the goal
+     did not ask to change (the r3 failure);
+   - *partition*: are scopes disjoint and minimal, is an indivisible feature split
+     (it should be one task), are dependencies right;
+   - *verifiability*: does every task have an acceptance scenario a run can check;
+   - *completeness*: is any requirement of the goal or the answers unplanned.
+
+   Findings carry severity (blocker, major, nit). The elephant (the planner, revising
+   with `--base`, §12) proposes a fix for each blocker and major, or contests it. The
+   human sees the findings and the changes.
+5. **Stop.** Converged after 2 consecutive rounds with no unsettled blocker or
+   major. Cap: 3 rounds. Churn (a finding lands on a line a fix just changed, or a
+   settled finding comes back) goes to the human. Settled findings are not reopened.
+6. **Approve, then run.** A plan never runs by itself.
+
+### 15.2 The build loop (`seam loop`)
+
+```
+plan_k ─▶ run ─▶ escalation? ─yes─▶ PAUSE for a human ruling (§3); never auto-resolved
+                   │no
+                   ▼
+              EVALUATE (goldfish, fresh context, sandbox):
+                acceptance scenarios on the merged tree + worker proposals
+                + review rejection notes  ─▶ gaps[]
+                   │
+          no gaps ─┴─ gaps ─▶ planner revises plan_k (--base; merged tasks dropped)
+             │                    ─▶ GATE ─▶ amend goal_k → goal_k+1 ─▶ run ...
+           DONE
+```
+
+- **Evaluate.** A fresh-context evaluator, not the lead or any worker, checks the
+  merged tree against the spec. It runs every merged task's acceptance scenario in
+  the sandbox and reports, with evidence, what is missing, broken, or worth
+  improving. Worker proposals (§2) and review rejection notes are inputs. Gaps it
+  cannot evidence by a run are labelled unverified.
+- **Update.** The planner revises the plan with the gaps as the goal (`--base` with
+  the goal's merged tasks left out, §12). The change list is the round's record.
+  The new plan enters through `amend` (§3), so spend carries over and merged work
+  stays.
+- **Gate.** Default: the loop pauses after each update for the human to approve
+  or edit the revised plan (seam-ui shows it). `--auto` (opt-in) skips that pause.
+  It is labelled unmeasured and warns at launch until the lead has been measured
+  planning unattended (CLAUDE.md milestone). Escalations pause the loop in both
+  modes.
+- **Stop.** Plan complete (the evaluator finds no gap with evidence, twice in a
+  row); total loop budget spent; round cap (default 5); churn (the same gap
+  reappears after the task meant to fix it merged, or the same task escalates in two
+  rounds); or an escalation (pause, not stop). Every stop names its reason and the
+  next step.
+
+### 15.3 Further plan suggestions (from measured failures)
+
+- **Interface tasks first.** A shared interface is its own task that merges before
+  its users (`blocked_by`). Today the contract lives only in `spec_ref` prose, and
+  case 2 shows what a stale contract does.
+- **Public-API diff in review.** For library goals, the goldfish contract lens
+  compares the spec against the target's public signatures and documented behavior.
+  r3's silent break would have been a blocker there, before any worker ran.
+- **Acceptance from the spec, not the old code.** Review probes falsely rejected
+  3/4 correct fixes because they encoded quirks of the original code (§11).
+  Acceptance scenarios are written from the spec, by a context that has not read
+  the implementation.
+- **A cost estimate before run.** Tasks × measured per-task cost (§8, §12
+  results), shown at the approval gate.
+
+### 15.4 Build order and measurement
+
+Separate commits, each with tests and doc updates: (1) `decisions` and the clarify
+step; (2) `spec.md` and the `acceptance` task field; (3) goldfish plan review and its
+stop rules; (4) the evaluator; (5) `seam loop` with the gate, then `--auto`. Each
+stage is behind the `Planner` interface or a new `Evaluator` interface, with no model
+runtime in the engine (invariant 8, Conventions).
+
+**Measurement before any claim:** the replay benchmark (§12) with and without
+stages 1–3: false escalations, post-merge defects found by probes, hidden-test pass
+rate, and planning cost. Until then this section's benefits are unverified.
