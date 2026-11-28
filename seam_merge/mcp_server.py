@@ -10,7 +10,7 @@ or plan may spend (`--max-budget-usd`). A client, or a prompt injected into one,
 cannot point SEAM at other paths or start an uncapped run.
 
 Tools: status, inspect, the human rulings (resolve, rework, rereview, cancel), plans (draft,
-save, show), amend (change a goal's direction), run, and job (a background job's
+list, save, show), amend (change a goal's direction), run, and job (a background job's
 log). `run` and `draft_plan` start `seam` (the CLI) as a background process and return at
 once; `run` takes the state dir's writer lock itself, so this server never writes
 task state concurrently with it (the single-writer condition for sqlite). Everything
@@ -174,10 +174,32 @@ def _plan_path(cfg: Config, name: str) -> Path:
     return cfg.plans / f"{name}.json"
 
 
+def _saved_plans(cfg: Config) -> list[Path]:
+    """Saved plans, newest first (dotfiles, e.g. a half-written temp file, skipped)."""
+    if not cfg.plans.exists():
+        return []
+    plans = [p for p in cfg.plans.glob("*.json") if not p.name.startswith(".")]
+    return sorted(plans, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def list_plans(cfg: Config, args: dict) -> str:
+    """One line per saved plan: name, task count, when saved, and its goal."""
+    lines = []
+    for path in _saved_plans(cfg):
+        try:
+            data = json.loads(path.read_text())
+            goal, n = data.get("goal", "?"), len(data.get("tasks") or [])
+        except (ValueError, AttributeError):
+            goal, n = "(not a valid plan file)", 0
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(path.stat().st_mtime))
+        lines.append(f"{path.stem:<28} {n:>2} task(s)  {when}  goal {goal!r}")
+    return "\n".join(lines) or "no saved plans (draft_plan or save_plan makes one)"
+
+
 def show_plan(cfg: Config, args: dict) -> str:
     path = _plan_path(cfg, _name(args))
     if not path.exists():
-        have = sorted(p.stem for p in cfg.plans.glob("*.json")) if cfg.plans.exists() else []
+        have = sorted(p.stem for p in _saved_plans(cfg))
         raise ToolError(f"no plan {path.stem!r}; saved plans: {have}")
     return path.read_text()
 
@@ -387,6 +409,9 @@ TOOLS = [
          {"properties": {"name": {"type": "string"},
                          "plan": {"type": ["object", "string"]}},
           "required": ["name", "plan"]}, save_plan),
+    Tool("list_plans", "List saved plans, newest first: name, task count, when saved, "
+         "and goal. A `<name>.prev` is the version before an in-place revision.",
+         {"properties": {}}, list_plans, read_only=True),
     Tool("show_plan", "Read a saved plan.", {"properties": {"name": {"type": "string"}},
                                               "required": ["name"]},
          show_plan, read_only=True),

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **MCP `list_plans`**: saved plans, newest first, with task count, save time and
+  goal. In `seam-ui` it opens with a button per plan that loads it into the editor.
 - **Revise a plan in place**: `seam plan --base p.json --out p.json` (MCP `draft_plan`
   with `base` = `name`) keeps the previous version as `p.prev.json` and only replaces
   the plan once planning succeeds. In `seam-ui`, the plan editor has a "Revise with

@@ -1096,7 +1096,7 @@ exposes the CLI as MCP tools over stdio, so any MCP client can read state and ru
 escalations: Claude Code, Claude Desktop, or either one used remotely through its own
 remote access. SEAM itself opens no port, so it adds no network attack surface.
 
-**Tools.** `status`, `inspect`, `show_plan` and `job` read only. `resolve`, `rework`,
+**Tools.** `status`, `inspect`, `list_plans`, `show_plan` and `job` read only. `resolve`, `rework`,
 `rereview`,
 `cancel` and `amend` (with a saved plan) call `cli.main`, so they take the writer lock (§5) and obey the same
 rules (§3, human rulings). `save_plan` validates with `plan_from_dict` before saving.

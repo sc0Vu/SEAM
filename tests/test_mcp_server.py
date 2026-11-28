@@ -3,6 +3,7 @@ No model calls: background jobs are started with a fake Popen."""
 
 import io
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -82,9 +83,10 @@ def test_tools_are_listed_with_schemas_and_hints(cfg):
     tools = M.handle(cfg, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
     by = {t["name"]: t for t in tools}
     assert set(by) == {"status", "inspect", "resolve", "rework", "rereview", "cancel", "amend",
-                       "draft_plan",
+                       "draft_plan", "list_plans",
                        "save_plan", "show_plan", "run", "job"}
     assert by["status"]["annotations"]["readOnlyHint"] is True
+    assert by["list_plans"]["annotations"]["readOnlyHint"] is True
     assert by["cancel"]["annotations"]["destructiveHint"] is True
     assert "budget_usd" in by["run"]["inputSchema"]["required"]
     assert by["rework"]["inputSchema"]["required"] == ["task", "notes"]
@@ -331,3 +333,18 @@ def test_draft_plan_revises_a_plan_in_place_only_with_itself_as_base(cfg, fake_j
     assert not failed, text
     flags = dict(zip(fake_jobs[0][2::2], fake_jobs[0][3::2], strict=False))
     assert flags["--base"] == flags["--out"] == str(cfg.plans / "t3.json")
+
+
+def test_list_plans_shows_saved_plans_newest_first(cfg):
+    assert call(cfg, "list_plans")[0].startswith("no saved plans")
+    plan = json.loads((EXAMPLES / "case1.json").read_text())
+    call(cfg, "save_plan", name="older", plan=plan)
+    call(cfg, "save_plan", name="newer", plan=plan)
+    os.utime(cfg.plans / "older.json", (1, 1))  # make the order certain
+    (cfg.plans / ".newer.json.tmp").write_text("half")  # a temp file is not a plan
+    (cfg.plans / "broken.json").write_text("{")
+    text, failed = call(cfg, "list_plans")
+    assert not failed
+    names = [line.split()[0] for line in text.splitlines()]
+    assert names[-1] == "older" and set(names) == {"older", "newer", "broken"}
+    assert "2 task(s)" in text and plan["goal"] in text and "not a valid plan" in text

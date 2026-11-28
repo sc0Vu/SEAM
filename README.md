@@ -199,7 +199,7 @@ and the trailers say which worker ran them: `git log --grep 'SEAM-Worker: backen
 ## Use it from Claude Code or Claude Desktop (MCP)
 
 `seam-mcp` exposes SEAM as MCP tools: `status`, `inspect`, the rulings
-(`resolve`, `rework`, `rereview`, `cancel`), plans (`draft_plan`, `save_plan`, `show_plan`),
+(`resolve`, `rework`, `rereview`, `cancel`), plans (`list_plans`, `draft_plan`, `save_plan`, `show_plan`),
 `amend`, `run`, and `job` (a background job's log). Register it with Claude Code:
 
 ```sh

@@ -95,7 +95,7 @@ pre.out.error { background: var(--err-bg); color: var(--err); }
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get("token") || "";
 const GROUPS = [
   ["Observe", ["status", "inspect", "job"]],
-  ["Plan", ["draft_plan", "show_plan", "save_plan"]],
+  ["Plan", ["list_plans", "draft_plan", "show_plan", "save_plan"]],
   ["Execute", ["run", "amend"]],
   ["Rulings", ["resolve", "rework", "rereview", "cancel"]],
 ];
@@ -246,7 +246,7 @@ function select(name, prefill = {}) {
     clearInterval(timer); timer = null;
     if (auto.checked) { fire(); timer = setInterval(fire, 5000); }
   };
-  if (name === "status" && !given) fire();
+  if ((name === "status" || name === "list_plans") && !given) fire();
   return { fire, auto };
 }
 
@@ -293,6 +293,7 @@ function show(name, args, res) {
   if (name === "show_plan") planEditor(args.name, res.text, extra);
   if (name === "inspect") rulingButtons(args.task, extra);
   if (name === "status") taskLinks(res.text, extra);
+  if (name === "list_plans") planLinks(res.text, extra);
 }
 
 function planEditor(planName, text, extra) {
@@ -355,6 +356,16 @@ function rulingButtons(task, extra) {
     el("div", { className: "row" }, ["resolve", "rework", "rereview", "cancel"].filter((n) => TOOLS[n])
       .map((n) => el("button", { className: "secondary", textContent: n,
                                  onclick: () => select(n, { task }) }))));
+}
+
+function planLinks(text, extra) {
+  // Each line of `list_plans` starts with the plan's name: offer to open it.
+  const names = text.split("\n").map((l) => /^([A-Za-z0-9][A-Za-z0-9_.-]*)\s+\d+ task/.exec(l))
+    .filter(Boolean).map((m) => m[1]).slice(0, 60);
+  if (!names.length) return;
+  extra.append(el("div", { className: "row", style: "margin-top:10px" }, ["Open:",
+    ...names.map((n) => el("button", { className: "secondary", textContent: n,
+                                       onclick: () => { select("show_plan", { name: n }); openPlan(n); } }))]));
 }
 
 function taskLinks(text, extra) {
