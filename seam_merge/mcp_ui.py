@@ -210,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--unsafe-host", action="store_true",
                    help="UNSAFE: plan/run jobs run on this machine, no container "
                         "(passed to seam-mcp)")
+    p.add_argument("--allow-loop-auto", action="store_true",
+                   help="let the page start `seam loop --auto` (passed to seam-mcp)")
     p.add_argument("--port", type=int, default=0, help="default: any free port")
     p.add_argument("--no-browser", action="store_true", help="only print the URL")
     a = p.parse_args(argv)
@@ -221,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
         mcp_argv += ["--runtime", a.runtime]
     if a.unsafe_host:
         mcp_argv.append("--unsafe-host")
+    if a.allow_loop_auto:
+        mcp_argv.append("--allow-loop-auto")
     serve(mcp_argv, a.port, not a.no_browser)
     return 0
 

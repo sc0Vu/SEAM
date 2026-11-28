@@ -1389,6 +1389,14 @@ every decision, the driver over scripted steps (approval, auto, escalation pause
 no-progress stop, a failing step leaving its phase to retry) and the commands each
 step builds; no loop has been run with real agents yet.
 
+MCP: `loop_start` (a saved plan; budget capped by the server's limit) and `loop`
+(`status`, `continue`, `approve`, `stop`); the running steps are background jobs.
+`auto` is refused unless `seam-mcp` was launched with `--allow-loop-auto` (`seam-ui`
+passes it through): like `--unsafe-host`, unattended planning is the operator's
+choice at launch, never a client's. seam-ui shows the loop's round, phase and reason
+with the buttons that apply (open the pending plan, approve and continue, continue
+after rulings, stop).
+
 ### 15.3 Further plan suggestions (from measured failures)
 
 - **Interface tasks first.** A shared interface is its own task that merges before

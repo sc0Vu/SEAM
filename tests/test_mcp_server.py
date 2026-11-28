@@ -85,7 +85,7 @@ def test_tools_are_listed_with_schemas_and_hints(cfg):
     assert set(by) == {"environment", "status", "inspect", "resolve", "rework", "rereview",
                        "cancel", "amend",
                        "draft_plan", "list_plans", "list_jobs", "clarify",
-                       "show_decisions", "answer_decisions", "evaluate",
+                       "show_decisions", "answer_decisions", "evaluate", "loop_start", "loop",
                        "save_plan", "show_plan", "run", "job"}
     assert by["status"]["annotations"]["readOnlyHint"] is True
     assert by["list_plans"]["annotations"]["readOnlyHint"] is True
@@ -513,3 +513,30 @@ def test_evaluate_starts_a_job_on_a_saved_plan(cfg, fake_jobs):
     assert flags["--out"] == str(cfg.state_dir / "evaluations" / "c1.json")
     assert flags["--goal"] == "v1" and flags["--repo"] == str(cfg.repos[0])
     assert "evaluate c1" in (cfg.jobs / f"{text.split()[2][:-1]}.log").read_text()
+
+
+def test_loop_start_runs_a_capped_job_and_auto_needs_the_server_to_allow_it(cfg, fake_jobs):
+    call(cfg, "save_plan", name="c1", plan=json.loads((EXAMPLES / "case1.json").read_text()))
+    text, failed = call(cfg, "loop_start", plan="c1", budget_usd=2, max_rounds=3)
+    assert not failed, text
+    argv = fake_jobs[0]
+    flags = dict(zip(argv[2::2], argv[3::2], strict=False))
+    assert argv[1] == "loop" and flags["--plan"] == str(cfg.plans / "c1.json")
+    assert flags["--budget-usd"] == "2.0" and flags["--max-rounds"] == "3"
+    assert "--auto" not in argv
+    assert call(cfg, "loop_start", plan="c1", budget_usd=50)[1]  # over the server's cap
+    text, failed = call(cfg, "loop_start", plan="c1", budget_usd=1, auto=True)
+    assert failed and "--allow-loop-auto" in text and len(fake_jobs) == 1
+    allowing = M.Config(cfg.state_dir, cfg.repos, 3, allow_loop_auto=True)
+    assert not call(allowing, "loop_start", plan="c1", budget_usd=1, auto=True)[1]
+    assert "--auto" in fake_jobs[1]
+
+
+def test_loop_actions(cfg, fake_jobs):
+    text, failed = call(cfg, "loop")  # status, with no loop yet
+    assert failed and "no loop" in text
+    assert call(cfg, "loop", action="dance")[1]
+    text, failed = call(cfg, "loop", action="approve")
+    assert not failed and "--approve" in fake_jobs[0]
+    with writer_lock(cfg.state_dir, "run"):
+        assert "busy" in call(cfg, "loop", action="continue")[0]

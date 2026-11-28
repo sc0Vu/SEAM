@@ -211,7 +211,8 @@ and the trailers say which worker ran them: `git log --grep 'SEAM-Worker: backen
 name, limits), `status`, `inspect`, the rulings
 (`resolve`, `rework`, `rereview`, `cancel`), clarify (`clarify`, `show_decisions`,
 `answer_decisions`), plans (`list_plans`, `draft_plan`, `save_plan`, `show_plan`),
-`amend`, `run`, `evaluate`, and the background jobs (`list_jobs`, and `job` for one job's log).
+`amend`, `run`, `evaluate`, the build loop (`loop_start`, `loop`), and the background
+jobs (`list_jobs`, and `job` for one job's log).
 Register it with Claude Code:
 
 ```sh

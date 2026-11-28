@@ -9,12 +9,13 @@ dir, the repos it may plan or run on (`--repo`, repeatable), and the most a sing
 or plan may spend (`--max-budget-usd`). A client, or a prompt injected into one,
 cannot point SEAM at other paths or start an uncapped run.
 
-Tools: environment, status, inspect, the human rulings (resolve, rework, rereview, cancel), clarify
-(clarify, show_decisions, answer_decisions), plans (draft, list, save, show), amend
-(change a goal's direction), run, and the background jobs (list_jobs, and job for one
-job's log), and evaluate. `run`, `clarify`, `draft_plan` and `evaluate` start `seam`
-(the CLI) as a background process and return at once; `run` takes the state dir's writer lock
-itself, so this server never writes task state concurrently with it (the single-writer
+Tools: environment, status, inspect, the human rulings (resolve, rework, rereview,
+cancel), clarify (clarify, show_decisions, answer_decisions), plans (draft, list,
+save, show), amend (change a goal's direction), run, the background jobs (list_jobs,
+and job for one job's log), evaluate, and the build loop (loop_start, loop). `run`,
+`clarify`, `draft_plan`, `evaluate` and the loop start `seam` (the CLI) as a
+background process and return at once; `run` takes the state dir's writer lock itself,
+so this server never writes task state concurrently with it (the single-writer
 condition for sqlite). Everything else goes through `cli.main`, so it gets the same
 checks, locking, and messages as the command line.
 
@@ -73,6 +74,7 @@ class Config:
     max_budget_usd: float = 5.0
     runtime: str | None = None  # container engine for plan/run jobs (None: seam's default)
     unsafe_host: bool = False  # plan/run jobs run on the host, no container (UNSAFE)
+    allow_loop_auto: bool = False  # a client may start `seam loop --auto` (unmeasured)
 
     def sandbox_args(self) -> list[str]:
         """The sandbox flags every plan/run job gets: fixed here, never by a client."""
@@ -395,6 +397,50 @@ def evaluate(cfg: Config, args: dict) -> str:
             "tests on the merged tree; no model calls). Poll `job` for the report.")
 
 
+def loop_start(cfg: Config, args: dict) -> str:
+    """Start `seam loop` on a saved plan as a background job (doc §15.2)."""
+    repo, budget, plan = _repo(cfg, args), _budget(cfg, args), _name(args, "plan")
+    path = _plan_path(cfg, plan)
+    if not path.exists():
+        raise ToolError(f"no saved plan {plan!r}")
+    rounds = args.get("max_rounds", 5)
+    if not isinstance(rounds, int) or isinstance(rounds, bool) or not 1 <= rounds <= 10:
+        raise ToolError("max_rounds must be 1-10")
+    argv = ["loop", "--state-dir", str(cfg.state_dir), "--repo", str(repo), "--plan", str(path),
+            "--budget-usd", str(budget), "--max-rounds", str(rounds), "--target", _target(args),
+            *cfg.sandbox_args()]
+    if args.get("auto") is True:
+        if not cfg.allow_loop_auto:
+            raise ToolError("auto is off on this server: the loop waits for your approval "
+                            "each round (launch seam-mcp with --allow-loop-auto to permit it)")
+        argv.append("--auto")
+    job = _start_job(cfg, "loop", argv, f"loop {plan}, cap ${budget:.2f}"
+                     + (" (auto)" if args.get("auto") is True else ""))
+    return (f"started job {job}: the build loop on {plan!r} (cap ${budget:.2f}). Watch it "
+            "with `job`; `loop` with action=status shows where it is.")
+
+
+def loop(cfg: Config, args: dict) -> str:
+    """The current loop: `status` (default), or `continue`, `approve`, `stop`."""
+    action = args.get("action", "status")
+    repo = _repo(cfg, args)
+    base = ["loop", "--repo", str(repo), *cfg.sandbox_args()]
+    if action == "status":
+        return _cli(cfg, *base, "--status")
+    if action == "stop":
+        return _cli(cfg, *base, "--stop")
+    if action not in ("continue", "approve"):
+        raise ToolError("action must be status, continue, approve or stop")
+    writer = active_writer(cfg.state_dir)
+    if writer:
+        raise ToolError(f"the state dir is busy ({writer}); try again when it is free")
+    argv = ["loop", "--state-dir", str(cfg.state_dir), "--repo", str(repo), *cfg.sandbox_args()]
+    if action == "approve":
+        argv.append("--approve")
+    job = _start_job(cfg, "loop", argv, f"loop {action}")
+    return f"started job {job}: loop {action}. Watch it with `job`."
+
+
 def _decisions_path(cfg: Config, name: str) -> Path:
     return cfg.decisions / f"{name}.json"
 
@@ -676,6 +722,21 @@ TOOLS = [
                                   "description": "goal id it was loaded as (default: "
                                                  "the plan's)"}, **TARGET},
           "required": ["plan"]}, evaluate),
+    Tool("loop_start", "Start the build loop on a saved plan (background job; spends up "
+         "to budget_usd over all rounds): run, evaluate on the merged tree, revise the plan "
+         "from the gaps, wait for approval, repeat. Escalations pause it.",
+         {"properties": {**REPO, "plan": {"type": "string", "description": "saved plan name"},
+                         **BUDGET, **TARGET,
+                         "max_rounds": {"type": "integer", "minimum": 1, "maximum": 10},
+                         "auto": {"type": "boolean", "description": "skip approval "
+                                  "(unmeasured; only if the server allows it)"}},
+          "required": ["plan", "budget_usd"]}, loop_start),
+    Tool("loop", "The build loop: action=status (default) shows the round, phase and "
+         "why it waits; continue (after ruling on escalations), approve (the pending "
+         "revised plan) and stop.",
+         {"properties": {**REPO, "action": {"type": "string",
+                                            "enum": ["status", "continue", "approve", "stop"]}}},
+         loop),
     Tool("amend", "Change direction: replace goal `from_goal` with a saved plan. "
          "Cancels the old goal's unstarted tasks (and, with cancel_in_flight, its started "
          "ones); merged work stays. The old goal's spend counts toward the new budget.",
@@ -801,8 +862,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--unsafe-host", action="store_true",
                    help="UNSAFE: plan/run jobs run agents and tests on this machine, "
                         "with no container")
+    p.add_argument("--allow-loop-auto", action="store_true",
+                   help="let a client start `seam loop --auto` (no approval between "
+                        "rounds; unmeasured)")
     a = p.parse_args(argv)
-    cfg = Config(a.state_dir, tuple(a.repo), a.max_budget_usd, a.runtime, a.unsafe_host)
+    cfg = Config(a.state_dir, tuple(a.repo), a.max_budget_usd, a.runtime, a.unsafe_host,
+                 a.allow_loop_auto)
     print(f"seam-mcp: state dir {cfg.state_dir}, repos {[str(r) for r in cfg.repos]}, "
           f"cap ${cfg.max_budget_usd:.2f}", file=sys.stderr)
     if cfg.unsafe_host:

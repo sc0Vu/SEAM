@@ -103,10 +103,10 @@ const GROUPS = [
   ["Observe", ["status", "list_jobs", "job", "inspect", "environment"]],
   ["Plan", ["list_plans", "clarify", "show_decisions", "answer_decisions", "draft_plan", "show_plan",
             "save_plan"]],
-  ["Execute", ["run", "evaluate", "amend"]],
+  ["Execute", ["run", "evaluate", "loop_start", "loop", "amend"]],
   ["Rulings", ["resolve", "rework", "rereview", "cancel"]],
 ];
-const SPENDS = new Set(["draft_plan", "run", "clarify"]);
+const SPENDS = new Set(["draft_plan", "run", "clarify", "loop_start"]);
 const RULINGS = new Set(["resolve", "rework", "rereview", "cancel", "amend"]);
 const JOB_DECISIONS = {};  // clarify job id -> the decisions name it writes
 let TOOLS = {}, current = null, timer = null;
@@ -256,7 +256,8 @@ function select(name, prefill = {}) {
     clearInterval(timer); timer = null;
     if (auto.checked) { fire(); timer = setInterval(fire, 5000); }
   };
-  if ((name === "status" || name === "list_plans" || name === "list_jobs") && !given) fire();
+  if ((name === "status" || name === "list_plans" || name === "list_jobs" || name === "loop")
+      && !given) fire();
   return { fire, auto };
 }
 
@@ -320,6 +321,7 @@ function show(name, args, res) {
   if (name === "inspect") rulingButtons(args.task, extra);
   if (name === "status") taskLinks(res.text, extra);
   if (name === "list_plans") planLinks(res.text, extra);
+  if (name === "loop") loopPanel(res.text, extra);
   if (name === "show_decisions" && args.name) decisionsEditor(args.name, res.text, extra);
   if (name === "show_decisions" && !args.name) decisionLinks(res.text, extra);
   if (name === "list_jobs" || (name === "job" && !args.job)) jobLinks(res.text, extra);
@@ -516,6 +518,33 @@ function decisionsEditor(name, text, extra) {
                              ...((data.stack || []).length ? { stack: data.stack.join("; ") } : {}) });
     } });
   extra.append(el("div", { className: "row", style: "margin-top:10px" }, [save, draft]));
+}
+
+// The loop's next move, as buttons: approve (with the pending plan to open first),
+// continue, stop. Anything that runs starts a job and follows it.
+function loopPanel(text, extra) {
+  const m = /^loop: round (\d+), (\w+)/.exec(text);
+  if (!m) return;
+  const phase = m[2];
+  const pending = /pending (\S+\.json)/.exec(text);
+  const act = (action) => async () => {
+    if (action !== "stop" && !confirm(`loop ${action}: this may run agents and spend money. Proceed?`)) return;
+    const res = await call("loop", { action });
+    const job = /started job (\S+?):/.exec(res.text);
+    if (job) watchJob(job[1]); else show("loop", { action }, res);
+  };
+  const row = el("div", { className: "row", style: "margin-top:10px" });
+  if (phase === "approve" && pending) {
+    const plan = pending[1].split("/").pop().replace(/\.json$/, "");
+    row.append(el("button", { className: "secondary", textContent: `Open pending plan ${plan}`,
+      onclick: () => { select("show_plan", { name: plan }); openPlan(plan); } }),
+      el("button", { className: "primary", textContent: "Approve and continue", onclick: act("approve") }));
+  }
+  if (phase === "paused") row.append(el("button", { className: "primary",
+    textContent: "Continue (after ruling on escalations)", onclick: act("continue") }));
+  if (!["done", "stopped"].includes(phase)) row.append(el("button", { className: "secondary",
+    textContent: "Stop the loop", onclick: act("stop") }));
+  extra.append(row);
 }
 
 function planLinks(text, extra) {

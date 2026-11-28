@@ -8,7 +8,9 @@
   (unmeasured, warned). Escalations pause it; it stops when the plan is complete,
   on the budget (runs and revisions), on `--max-rounds`, or when a revision makes no
   progress. State lives in `<state-dir>/loop.json`, so `seam loop` continues where it
-  was. Not yet run with real agents.
+  was. Not yet run with real agents. Also over MCP (`loop_start`, `loop`) and as a
+  loop panel in seam-ui; a client can use `auto` only if the server was launched with
+  `--allow-loop-auto`.
 - **`seam evaluate`**: judges a plan on the merged target. Each merged task's
   acceptance test runs on the merged tree in the sandbox; the report lists what is
   broken (with the failure), not done (the task's state), unchecked, untested, and
