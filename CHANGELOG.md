@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Job logs are unbuffered** (`python -u`): seam-ui's live stream gets output as it
+  happens (it waited for Python's buffer before), and an uncaught exception's own line
+  is reported as the job's error even when stdout lands after it.
 - **seam-ui loop panel:** a loop whose step failed (saved in its working phase) now
   shows "Resume (retry <step>)"; before, only Stop was offered.
 - **Loop fixes from its first real run:** an acceptance test that cannot run pauses

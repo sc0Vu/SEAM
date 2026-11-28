@@ -495,6 +495,9 @@ def test_stack_is_passed_to_clarify_and_draft_plan_jobs(cfg, fake_jobs):
     ("seam: BaselineFailed: the full suite fails\n--- suite output ---\nE  boom\n", 1,
      "seam: BaselineFailed: the full suite fails\n--- suite output ---\nE  boom"),
     ("Traceback (most recent call last):\n  File x\nKeyError: 'tasks'\n", 1, "KeyError: 'tasks'"),
+    # stdout printed after the traceback (a buffered stream): still the exception
+    ("Traceback (most recent call last):\n  File x\n    y\n    ~~^^\nKeyError: 'target'\n\n"
+     "== loop round 1: evaluate\n", 1, "KeyError: 'target'"),
     ("", -9, "killed by signal 9"),
 ])
 def test_a_failed_jobs_error_is_found_in_its_log(log, code, why):

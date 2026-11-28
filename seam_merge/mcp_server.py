@@ -56,7 +56,9 @@ PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")  # newest first
 # Jobs run the installed package by module name (`-I`: no cwd or PYTHON* env on the
 # import path), so they work from a pip/pipx install as well as from a checkout.
 CLI_MODULE = "seam_merge.cli"
-CLI = ["-I", "-m", CLI_MODULE]
+# `-u`: unbuffered, so a job's log is written as it happens (streamed live by seam-ui)
+# and stdout and stderr land in the order they were produced.
+CLI = ["-I", "-u", "-m", CLI_MODULE]
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
@@ -591,12 +593,18 @@ _SEAM_ERROR = re.compile(r"^seam: \w+: ", re.M)
 
 def _job_error(text: str, code: int) -> str:
     """Why a failed job failed, from its log: the CLI's own `seam: <Error>: <message>`
-    (to the end of the log, as some messages carry output after them), else the last
-    line before the exit marker (an uncaught exception's last line), else the code."""
+    (to the end of the log, as some messages carry output after them), else an
+    uncaught exception's own line (the first unindented line after the last
+    `Traceback`), else the last line before the exit marker, else the code."""
     body = _JOB_EXIT.sub("", text).rstrip()
     found = list(_SEAM_ERROR.finditer(body))
     if found:
         return body[found[-1].start():].strip()
+    if "Traceback (most recent call last):" in body:
+        after = body.rsplit("Traceback (most recent call last):", 1)[1].splitlines()
+        for ln in after:
+            if ln.strip() and not ln.startswith((" ", "\t")):
+                return ln.strip()
     lines = [ln for ln in body.splitlines() if ln.strip() and not ln.startswith(JOB_HEADER)]
     if lines:
         return lines[-1].strip()

@@ -191,9 +191,8 @@ def test_a_job_log_streams_live_and_closes_when_the_job_ends(logs_ui):
     with log.open("a") as f:  # the job writes more while the page watches
         f.write("task 1 merged ✓\n")
     got = ""
-    while "merged" not in got:
-        got += ws_read(sock)[1].decode()
-    assert "✓" in got  # utf-8 survives chunking
+    while "merged ✓\n" not in got:  # the whole line: a read may split the write
+        got += ws_read(sock)[1].decode()  # utf-8 survives being split across reads
     with log.open("a") as f:
         f.write("\n[seam-mcp] exit 0\n")
     frames = [ws_read(sock)]
