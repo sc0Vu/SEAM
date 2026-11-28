@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`--unsafe-host` checks for pytest first**: a host `python` without pytest used to
+  surface as "the full suite fails on main". `run` (pytest suite), `evaluate` and
+  `loop` now stop before anything runs and print how to make a venv; `plan` and
+  `clarify` warn.
 - **Job logs are unbuffered** (`python -u`): seam-ui's live stream gets output as it
   happens (it waited for Python's buffer before), and an uncaught exception's own line
   is reported as the job's error even when stdout lands after it.

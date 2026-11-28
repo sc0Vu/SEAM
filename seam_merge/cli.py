@@ -188,6 +188,34 @@ def proxy_for(args: argparse.Namespace,
                                     eng=engine(args.runtime))
 
 
+HOST_PYTEST_FIX = (
+    "make `python -m pytest` work in the shell you start SEAM from, e.g.\n"
+    "  python3 -m venv ~/.venvs/seam-target && ~/.venvs/seam-target/bin/pip install pytest\n"
+    "  source ~/.venvs/seam-target/bin/activate   # plus your project's dependencies\n"
+    "or use Docker instead of --unsafe-host (its image has pytest)")
+
+
+def _host_pytest(args: argparse.Namespace) -> None:
+    """--unsafe-host runs tests with the host's `python`. Check it has pytest before
+    anything is spent: required when the suite is pytest or the command judges
+    acceptance tests (evaluate, loop); otherwise a warning, since only the plan's
+    claim and acceptance checks need it."""
+    box = HostSandbox(args.state_dir / "tmp" / "host-home")
+    probe = box.run("python -m pytest --version", args.state_dir / "tmp", timeout=60)
+    if probe.ok:
+        return
+    out = probe.output.strip()
+    why = out.splitlines()[-1] if out else f"exit {probe.exit_code}"
+    needed = ("pytest" in (getattr(args, "suite_cmd", "") or "")
+              or getattr(args, "func", None) in (cmd_evaluate, cmd_loop))
+    if needed:
+        raise PreflightError(f"--unsafe-host: `python -m pytest` does not run on this host "
+                             f"({why}); {HOST_PYTEST_FIX}")
+    print(f"warning: --unsafe-host: `python -m pytest` does not run on this host ({why}); "
+          "the plan's claim and acceptance checks will not run. To fix it, "
+          + HOST_PYTEST_FIX, file=sys.stderr)
+
+
 def preflight_sandbox(args: argparse.Namespace, sandbox: DockerSandbox | HostSandbox) -> None:
     """The engine is up, the image exists, and the state dir is visible in containers.
     In `--unsafe-host` mode there is no engine: it prints the warning instead."""
@@ -197,6 +225,7 @@ def preflight_sandbox(args: argparse.Namespace, sandbox: DockerSandbox | HostSan
             raise PreflightError("--unsafe-host runs the `claude` CLI on the host: "
                                  "install it and put it on PATH")
         (args.state_dir / "tmp").mkdir(parents=True, exist_ok=True)
+        _host_pytest(args)
         return
     eng = engine(args.runtime)
     if shutil.which(eng.exe) is None:

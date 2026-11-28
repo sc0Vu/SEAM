@@ -100,6 +100,7 @@ def test_cli_picks_containers_unless_unsafe_host_is_given(tmp_path):
 
 
 def test_unsafe_host_preflight_warns_and_needs_claude(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_host_pytest", lambda args: None)
     monkeypatch.setattr(cli.shutil, "which", lambda name: "/bin/claude")
     cli.preflight_sandbox(_args(tmp_path, True), None)
     assert "--unsafe-host" in capsys.readouterr().err
@@ -131,3 +132,33 @@ def test_an_existing_python_wins_over_the_shim(tmp_path, monkeypatch):
         exe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
     assert HostSandbox(tmp_path / "home").run("python", tmp_path, 30).output.strip() == "python"
+
+
+
+def _no_pytest_host(tmp_path, monkeypatch):
+    """A host whose `python` has no pytest."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    py = bin_ / "python"
+    py.write_text("#!/bin/sh\necho 'No module named pytest' >&2\nexit 1\n")
+    py.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
+
+
+def test_a_host_without_pytest_is_refused_before_anything_is_spent(tmp_path, monkeypatch):
+    _no_pytest_host(tmp_path, monkeypatch)
+    args = argparse.Namespace(unsafe_host=True, state_dir=tmp_path / "s",
+                              suite_cmd="python -m pytest -q", func=cli.cmd_run)
+    (tmp_path / "s" / "tmp").mkdir(parents=True)
+    with pytest.raises(cli.PreflightError, match="(?s)No module named pytest.*venv"):
+        cli._host_pytest(args)
+    args.suite_cmd, args.func = "go test ./...", cli.cmd_loop  # the loop judges acceptance
+    with pytest.raises(cli.PreflightError):
+        cli._host_pytest(args)
+
+
+def test_without_pytest_a_non_pytest_command_only_warns(tmp_path, monkeypatch, capsys):
+    _no_pytest_host(tmp_path, monkeypatch)
+    (tmp_path / "s" / "tmp").mkdir(parents=True)
+    cli._host_pytest(argparse.Namespace(state_dir=tmp_path / "s", func=cli.cmd_clarify))
+    assert "claim and acceptance checks will not run" in capsys.readouterr().err

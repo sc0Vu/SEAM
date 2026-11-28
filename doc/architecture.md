@@ -1209,7 +1209,10 @@ first host-mode plan (2026-11-29) got exit 127 from both checks. When `python` i
 missing and `python3` is not, `HostSandbox` puts a `python` -> `python3` link first
 on the PATH it gives commands. An activated venv's `python` is found first. That
 interpreter must have pytest and the project's dependencies (the user's setup, as
-the image is in container mode).
+the image is in container mode). The preflight checks `python -m pytest --version`
+with the commands' own environment: a failure stops `run` (when the suite is
+pytest), `evaluate` and `loop` before anything is spent, with the fix; for `plan` and
+`clarify` it is a warning (only their claim and acceptance checks need it).
 
 **Requirements.** No container engine: host mode never calls Docker or Podman and
 needs no sandbox image (`--runtime` is ignored; every container call in `cli.py` sits

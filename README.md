@@ -92,7 +92,13 @@ through the proxy up to that cap.
   `--unsafe-host` uses no container engine at all (no Docker, no Podman, no image):
   agents and tests run directly on your machine, as you. Run it from a shell whose
   `python` (a venv is best) has pytest and your project's dependencies; a host with
-  only `python3` gets a `python` link to it. **This is unsafe:** a
+  only `python3` gets a `python` link to it. Without pytest, `run`, `evaluate` and
+  `loop` stop before anything runs and print how to set one up:
+
+  ```sh
+  python3 -m venv ~/.venvs/seam-target && ~/.venvs/seam-target/bin/pip install pytest
+  source ~/.venvs/seam-target/bin/activate   # then start seam / seam-ui from here
+  ``` **This is unsafe:** a
   prompt-injected worker can read and change your files and reach the network. Use it
   only on a throwaway machine or account. The review, merge and full-suite gates
   still apply, and the credential still goes only to a local proxy that enforces the
