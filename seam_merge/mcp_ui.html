@@ -162,6 +162,11 @@ function buildNav() {
 
 function inputFor(key, spec, value) {
   const types = [].concat(spec.type || "string");
+  if (spec.enum) {  // e.g. the repos the server allows: choose, don't type
+    const sel = el("select", {}, spec.enum.map((v) => el("option", { value: v, textContent: v })));
+    sel.value = value ?? spec.default ?? spec.enum[0];
+    return sel;
+  }
   if (types.includes("boolean")) {
     return el("input", { type: "checkbox", checked: value ?? spec.default ?? false });
   }

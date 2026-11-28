@@ -91,11 +91,18 @@ class Tool:
     destructive: bool = False
     extra: dict = field(default_factory=dict)
 
-    def listing(self) -> dict:
+    def listing(self, cfg: Config | None = None) -> dict:
+        """The tool as `tools/list` shows it. With `cfg`, a `repo` argument lists the
+        repos this server allows as its `enum`, so a client can offer a choice."""
+        schema = self.schema
+        if cfg is not None and "repo" in schema.get("properties", {}):
+            props = dict(schema["properties"])
+            props["repo"] = {**props["repo"], "enum": [str(r) for r in cfg.repos]}
+            schema = {**schema, "properties": props}
         return {
             "name": self.name,
             "description": self.description,
-            "inputSchema": {"type": "object", "additionalProperties": False, **self.schema},
+            "inputSchema": {"type": "object", "additionalProperties": False, **schema},
             "annotations": {"readOnlyHint": self.read_only,
                             "destructiveHint": self.destructive,
                             "openWorldHint": False},
@@ -204,9 +211,13 @@ def amend(cfg: Config, args: dict) -> str:
 
 
 def _repo(cfg: Config, args: dict) -> Path:
+    """The repo a spending call acts on: one of the launch-time `--repo`s. It may be
+    left out only when the server allows exactly one, which is then unambiguous."""
     raw = args.get("repo")
+    if raw is None and len(cfg.repos) == 1:
+        return cfg.repos[0]
     if not isinstance(raw, str):
-        raise ToolError("repo is required")
+        raise ToolError(f"repo is required: one of {[str(r) for r in cfg.repos]}")
     repo = Path(raw).expanduser().resolve()
     if repo not in cfg.repos:
         raise ToolError(f"repo {repo} is not allowed; this server allows "
@@ -326,7 +337,8 @@ TASK = {"task": {"type": "integer", "minimum": 1, "description": "task id"}}
 NOTES = {"notes": {"type": "string", "description": "your reasoning (recorded)"}}
 BUDGET = {"budget_usd": {"type": "number", "exclusiveMinimum": 0,
                          "description": "dollar ceiling (required; capped by the server)"}}
-REPO = {"repo": {"type": "string", "description": "path of an allowed repo clone"}}
+REPO = {"repo": {"type": "string", "description": "path of an allowed repo clone "
+                 "(may be omitted when the server allows only one)"}}
 TARGET = {"target": {"type": "string", "description": "branch SEAM merges into",
                      "default": "main"}}
 
@@ -359,7 +371,7 @@ TOOLS = [
                          "base": {"type": "string",
                                   "description": "a saved plan to revise (optional)"},
                          **BUDGET, **TARGET},
-          "required": ["repo", "goal", "name", "budget_usd"]}, draft_plan),
+          "required": ["goal", "name", "budget_usd"]}, draft_plan),
     Tool("amend", "Change direction: replace goal `from_goal` with a saved plan. "
          "Cancels the old goal's unstarted tasks (and, with cancel_in_flight, its started "
          "ones); merged work stays. The old goal's spend counts toward the new budget.",
@@ -383,7 +395,7 @@ TOOLS = [
                          "workers": {"type": "integer", "minimum": 1, "maximum": 8},
                          "suite_cmd": {"type": "string",
                                        "description": "the FULL test suite command"}},
-          "required": ["repo", "budget_usd"]}, run),
+          "required": ["budget_usd"]}, run),
     Tool("job", "A background job's status and log tail; without `job`, list jobs.",
          {"properties": {"job": {"type": "string"}}}, job, read_only=True),
 ]
@@ -410,7 +422,7 @@ def handle(cfg: Config, msg: dict) -> dict | None:
     if method == "ping":
         return _result(mid, {})
     if method == "tools/list":
-        return _result(mid, {"tools": [t.listing() for t in TOOLS]})
+        return _result(mid, {"tools": [t.listing(cfg) for t in TOOLS]})
     if method == "tools/call":
         tool = _BY_NAME.get(params.get("name"))
         if tool is None:

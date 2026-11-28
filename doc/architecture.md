@@ -1108,7 +1108,9 @@ the server never writes task state concurrently with a team, and it is refused u
 front if another writer is active.
 
 **Limits fixed at launch, not by the client.** One `--state-dir`; the repos a client
-may plan or run on (`--repo`, repeatable; any other path is refused); and
+may plan or run on (`--repo`, repeatable; any other path is refused; `tools/list`
+offers them as the `repo` argument's `enum`, and a call may omit `repo` only when
+exactly one is allowed); and
 `--max-budget-usd`, the ceiling for any one run or plan. Every spending call must also
 give an explicit `budget_usd`. Plan names are restricted to `[A-Za-z0-9_.-]`, so
 nothing is written outside `<state-dir>/plans/`. A client, or a prompt injected into

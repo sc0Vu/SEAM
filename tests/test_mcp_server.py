@@ -301,3 +301,22 @@ def test_sandbox_mode_is_fixed_at_launch_not_by_the_client(cfg, fake_jobs):
     host = M.Config(cfg.state_dir, cfg.repos, 3, unsafe_host=True)
     call(host, "run", repo=str(cfg.repos[0]), budget_usd=1)
     assert "--unsafe-host" in fake_jobs[2] and "--runtime" not in fake_jobs[2]
+
+
+def test_repo_defaults_to_the_only_allowed_one_and_is_listed_as_a_choice(cfg, fake_jobs):
+    text, failed = call(cfg, "run", budget_usd=1)  # no repo: the server allows one
+    assert not failed, text
+    flags = dict(zip(fake_jobs[0][2::2], fake_jobs[0][3::2], strict=False))
+    assert flags["--repo"] == str(cfg.repos[0])
+    tools = M.handle(cfg, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+    run_schema = next(t for t in tools if t["name"] == "run")["inputSchema"]
+    assert run_schema["properties"]["repo"]["enum"] == [str(cfg.repos[0])]
+    assert "repo" not in run_schema["required"]
+
+
+def test_repo_is_required_when_the_server_allows_several(tmp_path, fake_jobs):
+    a, b = tmp_path / "a", tmp_path / "b"
+    two = M.Config(tmp_path / "s", (a, b), 3)
+    text, failed = call(two, "draft_plan", goal="g", name="n", budget_usd=1)
+    assert failed and "repo is required" in text and str(b) in text
+    assert fake_jobs == []
