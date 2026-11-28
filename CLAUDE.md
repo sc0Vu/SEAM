@@ -94,8 +94,8 @@ seam_merge/          the one import package (PyPI: seam-merge); every module liv
   sandbox/       container execution for worker code + test runs
   store/         task store (sqlite v1 → postgres); schema + atomic claim
   contract/      the frozen interface contract the lead owns (workers build against it)
-  cli.py         `seam`: plan | run | status | add-goal | amend | inspect | resolve |
-                 rework | cancel
+  cli.py         `seam`: clarify | plan | run | status | add-goal | amend | inspect |
+                 resolve | rework | cancel
   mcp_server.py  `seam-mcp`: the CLI as MCP tools (stdio); limits fixed at launch
   mcp_ui.py      `seam-ui`: local page that drives a real seam-mcp child (dev tool)
 doc/
@@ -104,7 +104,9 @@ doc/
 
 ## Commands
 ```
+seam clarify --repo <clone> --goal "<prose>" --out <d.json>  # open decisions first
 seam plan --repo <clone> --goal "<prose>" --out <plan.json>  # LLM drafts a plan
+seam plan --repo <clone> --decisions <d.json> --out <plan.json>  # plan to the answers
 seam run --repo <clone> --plan <plan.json>  # launch a team on a reviewed plan
 seam add-goal --plan <plan.json>            # load a plan without running
 seam status                                 # task states, merge queue, escalations

@@ -1,5 +1,5 @@
-"""SEAM entrypoint: plan | add-goal | amend | run | status | inspect | resolve | rework |
-rereview | cancel.
+"""SEAM entrypoint: clarify | plan | add-goal | amend | run | status | inspect | resolve |
+rework | rereview | cancel.
 
 The only place that prints or exits; everything below raises typed exceptions.
 """
@@ -19,6 +19,12 @@ from pathlib import Path
 from seam_merge import __version__
 from seam_merge.coordinator import escalation
 from seam_merge.coordinator.claims import check_claims, unprobed_claims
+from seam_merge.coordinator.clarify import (
+    decided_goal,
+    decisions_record,
+    decisions_to_json,
+    load_decisions,
+)
 from seam_merge.coordinator.lead import Budget, Lead, Plan, PlanError, goal_budget, load_plan
 from seam_merge.coordinator.plan_checks import check_test_cmds, plan_changes
 from seam_merge.coordinator.revision import TrimmedBase, trim_base
@@ -29,7 +35,11 @@ from seam_merge.engine.orchestrator import Orchestrator
 from seam_merge.engine.scope import scopes_overlap
 from seam_merge.engine.states import TERMINAL, State
 from seam_merge.engine.usage import format_usage, totals_by_role
-from seam_merge.planners.claude_code import ClaudeCodePlanner, plan_to_json
+from seam_merge.planners.claude_code import (
+    ClaudeCodeClarifier,
+    ClaudeCodePlanner,
+    plan_to_json,
+)
 from seam_merge.reviewer.claude_code import ClaudeCodeReviewer
 from seam_merge.reviewer.gate import DEFAULT_PROBE_CMD, ReviewGate
 from seam_merge.sandbox.docker import (
@@ -222,9 +232,10 @@ def cmd_plan(args: argparse.Namespace) -> None:
     if out.exists() and not in_place:
         raise PreflightError(f"{out} exists; pick another --out (or revise it in place "
                              "with --base and --out both set to it)")
-    base, goal_text, trimmed = None, args.goal, None
+    goal, decided = plan_goal(args)
+    base, goal_text, trimmed = None, goal, None
     if args.base:
-        full, goal_text = base_plan(Path(args.base), args.goal)
+        full, goal_text = base_plan(Path(args.base), goal)
         trimmed = trim_against_store(args.state_dir, full, args.base_goal)
         base = trimmed.base
         merged = [t for t in full.tasks if t["key"] in {m.task for m in trimmed.merged}]
@@ -252,7 +263,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
     changes = plan_changes(base.tasks, draft.plan.tasks) if base else []
     checks = {"plan_changes": changes,
               "base_progress": trimmed.merged + trimmed.escalated} if base else {}
-    kept = write_plan(out, plan_to_json(draft, goal_text, claim_check=claims,
+    kept = write_plan(out, plan_to_json(draft, goal_text, decided, claim_check=claims,
                                         unprobed_claims=unprobed, test_cmd_gaps=gaps,
                                         **checks), in_place)
     if kept:
@@ -273,6 +284,60 @@ def cmd_plan(args: argparse.Namespace) -> None:
     usage = format_usage(draft.usage) if draft.usage else "n/a"
     print(f"\nwrote {out}  (${draft.cost_usd:.2f}; {usage})")
     print(f"review it, then: seam run --repo {args.repo} --plan {out} ...")
+
+
+def plan_goal(args: argparse.Namespace) -> tuple[str, list[dict] | None]:
+    """The goal `seam plan` gives the planner, and the decisions it records. With
+    `--decisions` (a file `seam clarify` wrote, answered or not) the goal is that file's
+    goal text plus every decision as settled (`clarify.decided_goal`); a `--goal` given
+    as well is added as a further instruction. Checked before anything is spent."""
+    if not args.decisions:
+        if not args.goal:
+            raise PreflightError("give --goal, or --decisions with a file from `seam clarify`")
+        return args.goal, None
+    goal_text, clar = load_decisions(args.decisions)
+    if args.goal:
+        goal_text = f"{goal_text}\n\nAlso: {args.goal.strip()}"
+    return decided_goal(goal_text, clar), decisions_record(clar)
+
+
+def cmd_clarify(args: argparse.Namespace) -> None:
+    """Before planning, ask the planner what the goal leaves open (doc §15.1): product
+    or preference decisions for the human, with recommended defaults, and facts it
+    settled by reading the repository. Read-only, in the sandbox, like `plan`."""
+    repo = GitRepo(args.repo)
+    out = Path(args.out)
+    if out.exists():
+        raise PreflightError(f"{out} exists; pick another --out")
+    credential = select_credential()
+    preflight_sandbox(args, sandbox_for(args))
+    scratch = args.state_dir / "tmp"
+    with tempfile.TemporaryDirectory(prefix="seam-clarify-", dir=scratch) as d:
+        if not snapshot(repo, args.target, Path(d)):
+            print(f"{args.target!r} has no commits yet: clarifying for a new project")
+        with proxy_for(args, credential) as proxy:
+            check_proxy(args, proxy, scratch)
+            box = sandbox_for(args, proxy.worker_env(), network=proxy.network)
+            clarifier = ClaudeCodeClarifier(box, model=args.model,
+                                            max_budget_usd=args.budget_usd)
+            print(f"clarifying on {args.repo}@{args.target} (cap ${args.budget_usd:.2f})")
+            clar = clarifier.clarify(args.goal, Path(d))
+    _report_proxy(proxy)
+    out.write_text(decisions_to_json(clar, args.goal))
+    for f in clar.findings:
+        print(f"  found: {f}")
+    if not clar.decisions:
+        print("\nnothing material is open: plan directly")
+    for i, dec in enumerate(clar.decisions, 1):
+        print(f"\n{i}. {dec.question}  [{dec.key}]")
+        for o in dec.options:
+            print(f"   {'*' if o == dec.recommended else ' '} {o}")
+        print(f"   recommended: {dec.recommended} ({dec.why})")
+    usage = format_usage(clar.usage) if clar.usage else "n/a"
+    print(f"\nwrote {out}  (${clar.cost_usd:.2f}; {usage})")
+    print("answer each decision's \"answer\" in it (an option or your own words; left "
+          "null, the recommended default applies), then:\n"
+          f"  seam plan --repo {args.repo} --decisions {out} --out plan.json")
 
 
 def write_plan(out: Path, text: str, in_place: bool = False) -> Path | None:
@@ -637,11 +702,29 @@ def parser() -> argparse.ArgumentParser:
                         default=os.environ.get(ENGINE_ENV) or None,
                         help=f"container engine (default: ${ENGINE_ENV}, else docker)")
 
+    cl = sub.add_parser("clarify", help="list what a goal leaves open, before planning")
+    common(cl)
+    cl.add_argument("--repo", required=True, type=lambda s: Path(s).expanduser().resolve())
+    cl.add_argument("--goal", required=True, help="the goal, in prose")
+    cl.add_argument("--out", required=True, help="where to write the decisions JSON")
+    cl.add_argument("--target", default="main")
+    cl.add_argument("--image", default=DEFAULT_IMAGE)
+    runtime(cl)
+    unsafe_host(cl)
+    cl.add_argument("--model")
+    cl.add_argument("--budget-usd", type=float, default=0.5, help="ceiling for clarifying")
+    cl.add_argument("--token-cap", type=int, default=300_000,
+                    help="metered tokens the credential proxy forwards (doc §10)")
+    cl.set_defaults(func=cmd_clarify)
+
     pl = sub.add_parser("plan", help="draft a plan for a goal with the LLM planner")
     common(pl)
     pl.add_argument("--repo", required=True, type=lambda s: Path(s).expanduser().resolve())
-    pl.add_argument("--goal", required=True,
-                    help="the goal, in prose (with --base: what to add or change)")
+    pl.add_argument("--goal",
+                    help="the goal, in prose (with --base: what to add or change); "
+                         "optional with --decisions")
+    pl.add_argument("--decisions", metavar="FILE",
+                    help="an answered decisions file from `seam clarify`: plan to it")
     pl.add_argument("--base", metavar="PLAN",
                     help="revise this plan (e.g. one you edited) instead of starting over")
     pl.add_argument("--base-goal", metavar="ID",

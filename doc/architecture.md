@@ -1198,7 +1198,7 @@ picks the placeholder credential over a keychain login on macOS is unverified.
 invariant (§9, Container engines).
 
 
-## 15. Spec-first planning and the build loop (designed; not built)
+## 15. Spec-first planning and the build loop (designed; step 1, clarify, built)
 
 **Constraints served:** invariant 7 (the lead owns the contract, and the contract
 is where SEAM's real-code failures came from, §12 replay), invariant 9 (escalations
@@ -1227,6 +1227,22 @@ goal ─▶ CLARIFY ─▶ SPEC (elephant) ─▶ PLAN ─▶ GOLDFISH REVIEW �
    have a renderer? which test runner?) are settled by the planner and recorded as
    findings, not asked. The human answers in seam-ui or the CLI. An unanswered
    question takes its recommended default, and the plan records that it did.
+
+   *Built* (CLI): `seam clarify --goal … --out d.json` runs `ClaudeCodeClarifier`
+   exactly like the planner (read-only tools, sandbox, credential proxy) and writes
+   the decisions file: each decision with `key`, `question`, 2–4 `options`,
+   `recommended` (one of them), `why`, and `answer: null`; plus `findings`. At most 8
+   decisions; validated by `coordinator/clarify.py` (no model imports). The human
+   fills `answer` with an option or their own words. `seam plan --decisions d.json`
+   gives the planner the goal followed by every decision as settled, marking each
+   unanswered one "(no answer given: the recommended default)", and the findings;
+   the plan file records `decisions` (`key`, `question`, `chosen`, `answered`). A
+   malformed file fails before anything is spent. First real run (2026-11-29,
+   "make a car racing game", empty repo): 7 decisions (view, platform, play mode,
+   first-version scope, physics, input, art/audio), each with a fitting default;
+   $0.03. One finding was wrong (it reported the snapshot's missing `.git` as "not a
+   git repository"); the prompt now says the snapshot never has `.git`. One run: the
+   question quality is not measured.
 2. **Spec (elephant).** Goal + answers → `spec.md`: what the product does, the
    shared interfaces (the frozen contract of invariant 7), and non-goals. Claims about
    existing behavior keep their claim probes (§12). Each plan task's `spec_ref`

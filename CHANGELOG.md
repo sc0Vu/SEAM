@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **`seam clarify`**: before planning, the planner lists what a goal leaves open
+  (for "make a car racing game": 2D or 3D, platform, offline or online, first-version
+  scope, ...) with a recommended default and why, plus facts it read from the repo.
+  Answer in the decisions file (an option or your own words); `seam plan --decisions
+  d.json` plans to the answers, marks unanswered ones as defaults, and records them
+  in the plan. First run: 7 sensible decisions for $0.03.
 - **MCP `list_jobs`**: background jobs newest first, with state (running, finished,
   FAILED exit N), time of last output and what each job is (`plan test3`, `run c1
   on repo, cap $1.00`); `job` without an id returns the same. In `seam-ui`, each row
