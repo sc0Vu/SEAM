@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **seam-ui loop panel:** a loop whose step failed (saved in its working phase) now
+  shows "Resume (retry <step>)"; before, only Stop was offered.
 - **Loop fixes from its first real run:** an acceptance test that cannot run pauses
   the loop for you to fix it (re-planning invented work); work that merged broken
   stays checked in later rounds until it passes; and a plan's acceptance code must

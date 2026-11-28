@@ -566,6 +566,10 @@ function loopPanel(text, extra) {
   }
   if (phase === "paused") row.append(el("button", { className: "primary",
     textContent: "Continue (after ruling on escalations)", onclick: act("continue") }));
+  // A loop in a working phase is either running now or stopped by a failed step,
+  // which is saved: continuing retries that step (a running loop refuses a second).
+  if (["run", "evaluate", "revise", "amend"].includes(phase)) row.append(el("button", {
+    className: "primary", textContent: `Resume (retry ${phase})`, onclick: act("continue") }));
   if (!["done", "stopped"].includes(phase)) row.append(el("button", { className: "secondary",
     textContent: "Stop the loop", onclick: act("stop") }));
   extra.append(row);
