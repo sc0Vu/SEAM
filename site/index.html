@@ -96,6 +96,7 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
     <span class="brand">SEAM</span>
     <nav>
       <a class="opt" href="#how">How it works</a>
+      <a class="opt" href="#drive">Drive it</a>
       <a class="opt" href="#results">Results</a>
       <a href="#start">Get started</a>
       <a href="https://github.com/sc0Vu/SEAM">GitHub</a>
@@ -142,7 +143,7 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
       <div class="arrow" aria-hidden="true">↓</div>
       <div class="stage" role="listitem"><b>TASK STORE</b><span>Atomic claim: matching type, dependencies merged, scope disjoint from every in-flight task.</span></div>
       <div class="arrow" aria-hidden="true">↓</div>
-      <div class="stage workers" role="listitem"><b>WORKERS</b><span>Claude Code headless, one git worktree and branch per task, each in its own Docker container. Many run in parallel.</span></div>
+      <div class="stage workers" role="listitem"><b>WORKERS</b><span>Claude Code headless, one git worktree and branch per task, each in its own container (Docker or Podman). Many run in parallel.</span></div>
       <div class="arrow" aria-hidden="true">↓</div>
       <div class="stage" role="listitem"><b>REVIEW GATE</b><span>Deterministic checks first (reviewer ≠ author, in scope, the task's own tests green), then a tool-less LLM reviewer judges the diff and the original files against the spec.</span></div>
       <div class="arrow" aria-hidden="true">↓</div>
@@ -151,23 +152,36 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
   </div>
 </section>
 
+<section id="drive">
+  <div class="wrap">
+    <h2>Drive it your way</h2>
+    <div class="grid">
+      <div class="card"><h3>The <code>seam</code> CLI</h3><p>Plan, run, watch and rule from a terminal: <code>plan</code>, <code>run</code>, <code>status</code>, <code>inspect</code>, <code>resolve</code>, <code>rework</code>, <code>cancel</code>, <code>amend</code>.</p></div>
+      <div class="card"><h3>From your coding agent (MCP)</h3><p><code>seam-mcp</code> exposes the same commands as MCP tools for Claude Code or Claude Desktop. The repos it may touch and the most one call may spend are fixed at launch, not by the client.</p></div>
+      <div class="card"><h3>A local console (<code>seam-ui</code>)</h3><p>A page on 127.0.0.1 that drives a real <code>seam-mcp</code>: draft a plan, edit it or have Claude revise it in place, run it, watch the job, and rule on escalated tasks.</p></div>
+    </div>
+    <p style="margin-top:16px;color:var(--muted)">A plan never runs by itself: the planner only writes it, and nothing happens until you start <code>run</code> on it.</p>
+  </div>
+</section>
+
 <section id="safety">
   <div class="wrap">
     <h2>Safety model</h2>
     <div class="grid">
-      <div class="card"><h3>Everything in a container</h3><p>Worker runs, every test run, the merge-time suite and the planner execute in Docker, never on the host. Test runs have no network.</p></div>
+      <div class="card"><h3>Everything in a container</h3><p>Worker runs, every test run, the merge-time suite and the planner execute in a container (Docker, or Podman with <code>--runtime podman</code>), never on the host. Test runs have no network.</p></div>
       <div class="card"><h3>Agents never hold your key</h3><p>Agents sit on an internal network whose only host is SEAM's credential proxy. They get a placeholder; the proxy forwards only model calls to the Anthropic API.</p></div>
       <div class="card"><h3>Agents never run git</h3><p>SEAM stages and commits their edits with git hooks disabled; a worktree's <code>.git</code> is mounted read-only.</p></div>
       <div class="card"><h3>A reviewer with no tools</h3><p>The reviewer reads the spec, the diff and the original files and returns a verdict. It cannot execute or edit anything.</p></div>
     </div>
     <p style="margin-top:16px;color:var(--muted)">The proxy also meters every response's token usage and refuses generation once the run's token cap is spent, so a compromised agent can spend quota only up to that cap.</p>
+    <p style="color:var(--muted)"><strong>No container engine?</strong> <code>--unsafe-host</code> runs agents and tests directly on your machine, as you, with no Docker or Podman. It is opt-in per launch and warns every time: a prompt-injected agent could read and change your files and reach the network. The review, merge and full-suite gates still apply, and the credential still goes only to a local proxy that enforces the token cap. Use it only on a throwaway machine or account.</p>
   </div>
 </section>
 
 <section id="results">
   <div class="wrap">
     <h2>Results so far</h2>
-    <p>Real agents (Claude Code workers, an Opus reviewer), October 2026. Full detail in the
+    <p>Real agents (Claude Code workers, an Opus reviewer), October–November 2026. Full detail in the
     <a href="https://github.com/sc0Vu/SEAM/blob/main/doc/architecture.md">design doc</a>, §8, §11 and §12.</p>
     <div class="tablewrap">
     <table>
@@ -180,13 +194,16 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
         <tr><td>LLM planner on the boltons goal</td><td><span class="pill ok">valid plan</span> right dependency; found the cross-module coupling on its own</td><td>$0.07</td></tr>
         <tr><td>That plan, run unedited</td><td><span class="pill warn">merged 2/2</span> but 2 test-passing defects shipped (one inherited from a boltons bug)</td><td>$0.47</td></tr>
         <tr><td>LLM planner on the 8-feature goal, run unedited</td><td><span class="pill warn">merged 8/8</span> same plan as the hand-written one; probes found 1 defect, inherited from a boltons bug</td><td>$1.44</td></tr>
+        <tr><td>Replay: 7 merged boltons fixes, goals from contributor PRs, judged by the maintainers' hidden tests</td><td><span class="pill warn">merged 14/15</span> 27/27 hidden target tests pass where work merged; 1 false escalation (its branch was correct); 1 silent API break, from a wrong planner contract the reviewer enforced</td><td>$2.91</td></tr>
+        <tr><td>Replay rerun with the existing-test guard and claim probes</td><td><span class="pill warn">merged 12/13</span> 27/27 hidden target tests where work merged; 0 regressions; 1 escalated, again a correct branch</td><td>$2.73</td></tr>
       </tbody>
     </table>
     </div>
     <div class="caveats">
       <h3>What these do not show</h3>
       <ul>
-        <li><strong>An escalation rate on real code.</strong> No real-code task has escalated yet; the plans so far were written by the AI that built SEAM. The LLM planner exists to measure this honestly.</li>
+        <li><strong>An escalation rate on real code.</strong> One real-code task has escalated (1 of 38), and it was a false escalation. The replay goals come from outside the project, but the sample is 7 goals: too few to call a rate.</li>
+        <li><strong>That merged means correct.</strong> Behavioral probes, run after the fact, found test-passing defects on master after both LLM-planned runs.</li>
         <li><strong>A reliable reviewer.</strong> A single LLM review let a significant, test-passing bug through about half the time. Adversarial probe tests caught every buggy version but also rejected 3 of 4 correct ones, so they are opt-in.</li>
         <li><strong>Anything statistical.</strong> Each result is one to three runs, on repos and tasks chosen by the project's author.</li>
       </ul>
@@ -197,7 +214,8 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
 <section id="start">
   <div class="wrap">
     <h2>Get started</h2>
-    <p>Needs macOS or Linux, Python ≥ 3.11, Docker (on macOS e.g. Colima; keep repos under <code>$HOME</code>),
+    <p>Needs macOS or Linux, Python ≥ 3.11, a place to run agents (Docker — on macOS e.g. Colima, keep repos under <code>$HOME</code> —
+    or Podman, or unsafely the host itself with <code>--unsafe-host</code>; pick one),
     Claude Code on the host, and exactly one credential: <code>CLAUDE_CODE_OAUTH_TOKEN</code>
     (from <code>claude setup-token</code>) or <code>ANTHROPIC_API_KEY</code>.</p>
 <pre><code>pipx install seam-merge        # or: uv tool install seam-merge
@@ -211,7 +229,10 @@ seam run --repo ~/seam-demo/case1 \
     --plan examples/greeter/case1.json --state-dir ~/seam-demo/case1-state
 
 # or let the planner draft a plan for your goal, review it, then run it
-seam plan --repo ~/my-clone --goal "…" --out plan.json</code></pre>
+seam plan --repo ~/my-clone --goal "…" --out plan.json
+
+# or do all of that from a local console
+seam-ui --state-dir ~/seam-state --repo ~/my-clone --max-budget-usd 3</code></pre>
     <p>SEAM moves the target branch itself: always run it on a dedicated clone. See the
     <a href="https://github.com/sc0Vu/SEAM#readme">README</a> for every command and option.</p>
   </div>
