@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Notifications in seam-ui**: when a job finishes or fails while the page is open,
+  a toast appears and, after "🔔 Notify me", a desktop notification; a failure says
+  why, and clicking opens the job.
 - **Worker transcripts**: each worker run is logged as it happens to
   `<state-dir>/logs/task-<id>-<time>-<worker>.jsonl` (Claude Code's stream-json).
   `seam logs --task N [--all]` and MCP `worker_log` show it readably, and seam-ui's

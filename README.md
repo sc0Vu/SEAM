@@ -274,7 +274,8 @@ and drives it over stdio, as an MCP client would. It has a form for every tool, 
 editor (show a plan, edit it by hand or have Claude revise it in place, validate and
 save, then run it), a decisions form (answer what `clarify` asked, then draft a plan
 from the answers), ruling buttons on
-`inspect`, job logs that stream live (WebSocket) while a job runs, a loop panel,
+`inspect`, job logs and worker transcripts that stream live (WebSocket), a toast and
+a desktop notification (after "Notify me") when a job finishes or fails, a loop panel,
 auto-refreshing `status`, a call history, and a setup bar
 (seam, Claude Code and Python versions, the sandbox and whether it is up, which
 credential is set; anything missing, and unsafe-host mode, in red). It asks before any

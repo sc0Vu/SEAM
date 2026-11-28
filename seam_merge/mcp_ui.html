@@ -29,6 +29,14 @@ header .meta { color: var(--muted); font-size: 12px; }
 .envbar:empty { display: none; }
 .envbar .bad { color: var(--err); font-weight: 600; }
 .envbar .badge { background: var(--err-bg); color: var(--err); padding: 1px 8px; border-radius: 10px; font-weight: 600; }
+#toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column;
+  gap: 8px; z-index: 20; max-width: min(420px, calc(100vw - 32px)); }
+.toast { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--ok);
+  border-radius: 8px; padding: 10px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.18); cursor: pointer;
+  font-size: 13px; }
+.toast.bad { border-left-color: var(--err); }
+.toast b { display: block; margin-bottom: 2px; }
+.toast span { color: var(--muted); white-space: pre-wrap; word-break: break-word; }
 .layout { display: grid; grid-template-columns: 210px 1fr; min-height: calc(100vh - 49px); }
 nav { border-right: 1px solid var(--line); padding: 12px 8px; background: var(--panel); }
 nav h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
@@ -79,7 +87,9 @@ pre.out.error { background: var(--err-bg); color: var(--err); }
 </style>
 </head>
 <body>
-<header><h1>SEAM Console</h1><span class="meta" id="meta">connecting…</span></header>
+<header><h1>SEAM Console</h1><span class="meta" id="meta">connecting…</span>
+  <button id="notify" class="secondary" style="margin-left:auto" hidden>🔔 Notify me</button></header>
+<div id="toasts" aria-live="polite"></div>
 <div id="env" class="envbar"></div>
 <div class="layout">
   <nav id="nav"></nav>
@@ -637,6 +647,57 @@ async function showEnv() {
   bar.title = res.text;  // state dir and repos on hover
 }
 
+// Job notifications: the job list is checked in the background; a job that ends
+// while the page is open raises a toast and, with permission, a desktop
+// notification. Jobs that had already ended when the page opened stay quiet.
+const NOTIFY_MS = 15000;
+let jobStates = null;
+async function checkJobs() {
+  if (!TOOLS.list_jobs) return;
+  const res = await api("/api/call", { name: "list_jobs", arguments: {} }).catch(() => null);
+  if (!res || res.isError) return;
+  const now = {}, errors = {}, labels = {};
+  let last = null;
+  for (const line of res.text.split("\n")) {
+    const row = /^([A-Za-z0-9][A-Za-z0-9_.-]*)\s+(running|finished|FAILED exit -?\d+)\s.*?\d\d:\d\d {2}(.*)$/.exec(line);
+    const err = /^\s+error: (.*)$/.exec(line);
+    if (row) { [, last] = row; now[last] = row[2]; labels[last] = row[3]; }
+    else if (err && last) errors[last] = err[1];
+  }
+  if (jobStates) {
+    for (const [job, state] of Object.entries(now)) {
+      const before = jobStates[job];
+      if (state !== "running" && before !== state && (before === "running" || before === undefined)) {
+        notifyJob(job, state, labels[job], errors[job]);
+      }
+    }
+  }
+  jobStates = now;
+}
+
+function notifyJob(job, state, label, error) {
+  const failed = state !== "finished";
+  const title = `SEAM: ${label || job} ${failed ? "failed" : "finished"}`;
+  const body = failed ? (error || state) : (/^loop /.test(label || "")
+    ? "the loop stopped: it may be waiting for you (open the loop panel)" : `${job} finished`);
+  const open = () => { window.focus(); watchJob(job); };
+  const toast = el("div", { className: "toast" + (failed ? " bad" : ""), onclick: () => { open(); toast.remove(); } },
+    [el("b", { textContent: title }), el("span", { textContent: body })]);
+  $("toasts").append(toast);
+  setTimeout(() => toast.remove(), 30000);
+  if ("Notification" in window && Notification.permission === "granted") {
+    try { const n = new Notification(title, { body, tag: job }); n.onclick = () => { open(); n.close(); }; }
+    catch { /* some browsers only allow notifications from a service worker */ }
+  }
+}
+
+function setupNotify() {
+  const btn = $("notify");
+  if (!("Notification" in window) || Notification.permission !== "default") return;
+  btn.hidden = false;
+  btn.onclick = async () => { await Notification.requestPermission(); btn.hidden = true; };
+}
+
 (async () => {
   if (!TOKEN) { $("fatal").append(el("div", { className: "banner err",
     textContent: "No token in the URL. Open the exact URL seam-ui printed." })); return; }
@@ -647,6 +708,8 @@ async function showEnv() {
     $("meta").textContent = `${info.name || "seam-mcp"} ${info.version || ""} · MCP ${server.protocolVersion} · ${tools.length} tools`;
     buildNav(); select("status");
     if (TOOLS.environment) showEnv();
+    setupNotify();
+    checkJobs(); setInterval(checkJobs, NOTIFY_MS);
   } catch (e) {
     $("meta").textContent = "disconnected";
     $("fatal").append(el("div", { className: "banner err", textContent: String(e.message || e) }));

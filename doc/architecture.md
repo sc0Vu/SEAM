@@ -1183,7 +1183,13 @@ cannot set a header on a WebSocket, so the token comes as a subprotocol
 (`["seam", token]`), and the Origin must be the page's own: browsers let any site
 open a WebSocket to localhost, so without that check a malicious page could read
 job logs (cross-site WebSocket hijacking). Host is checked as for every request.
-Without a WebSocket the page polls instead. Tests drive a real `seam-mcp` child through the page's HTTP API.
+Without a WebSocket the page polls instead.
+*Job notifications:* the page checks `list_jobs` every 15 s; a job that ends while it
+is open (running before, or new since the last check) raises a toast and, once the
+user allowed it ("Notify me"; 127.0.0.1 counts as a secure origin), a desktop
+notification; a failure carries its error. Clicking either opens the job. Jobs that
+had ended before the page opened stay quiet. Page-side only: nothing is sent off the
+machine. Tests drive a real `seam-mcp` child through the page's HTTP API.
 
 ## 14. Host mode — `--unsafe-host` (built; opt-in, unsafe)
 
