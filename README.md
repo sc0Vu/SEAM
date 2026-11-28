@@ -192,8 +192,22 @@ Every spending call must also give its own `budget_usd`. `run` and `draft_plan` 
 `seam` in the background, and `run` holds the state dir's writer lock as usual. The
 server inherits its environment from the client that starts it, so export the
 credential in the shell you start the client from; don't put it in the MCP config.
-SEAM opens no network port. To work remotely, use your client's own remote access
+`seam-mcp` opens no network port. To work remotely, use your client's own remote access
 (e.g. Claude Code's Remote Control).
+
+**Try the tools by hand: `seam-ui`.** A local web page that starts the real `seam-mcp`
+and drives it over stdio, as an MCP client would. It has a form for every tool, a plan
+editor (show a plan, edit it, validate and save, then run it), ruling buttons on
+`inspect`, auto-refreshing `status` and `job`, and a call history. It asks before any
+call that spends or rules.
+
+```sh
+seam-ui --state-dir ~/seam-demo/x-state --repo ~/seam-demo/x --max-budget-usd 3
+```
+
+It takes the same launch limits, passed straight to `seam-mcp`. It listens on
+127.0.0.1 only. Every API call needs the random token in the URL it prints, and a
+Host header naming the loopback address.
 
 ## Results
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`seam-ui`**: a local web page for trying every `seam-mcp` tool by hand: draft,
+  review and edit plans, run, watch jobs, inspect tasks and rule on escalations. It
+  drives a real `seam-mcp` child over stdio with the same launch limits. It listens on
+  127.0.0.1 only and needs the per-launch token from the URL it prints.
 - **`seam plan --base plan.json`** revises an existing plan instead of starting over:
   `--goal` says what to add or change, the planner keeps the base tasks (your edits)
   unless the goal needs them changed, and every task removed, changed (with the

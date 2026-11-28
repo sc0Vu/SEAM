@@ -35,10 +35,11 @@ Architecture = "https://github.com/sc0Vu/SEAM/blob/main/doc/architecture.md"
 [project.scripts]
 seam = "seam_merge.cli:main"
 seam-mcp = "seam_merge.mcp_server:main"
+seam-ui = "seam_merge.mcp_ui:main"
 
 [tool.setuptools]
 packages = {find = {include = ["seam_merge*"]}}
-package-data = {"seam_merge.sandbox" = ["Dockerfile"]}
+package-data = {"seam_merge" = ["mcp_ui.html"], "seam_merge.sandbox" = ["Dockerfile"]}
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5", "build>=1.2", "twine>=6"]

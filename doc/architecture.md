@@ -1111,3 +1111,16 @@ the standard library, since SEAM has no runtime dependencies. Unit tests cover t
 protocol, every refusal and the job plumbing. The official `mcp` 2.3.0 client was run
 against it over stdio (initialize, list, call, an over-cap refusal, a cancel) from a
 scratch venv; it is not a SEAM dependency.
+
+**`seam-ui`: a page for trying the tools by hand** (`seam_merge/mcp_ui.py`,
+`mcp_ui.html`). It is an MCP client, not a second front end. It starts the real
+`seam-mcp` as a child, passes the launch limits through unchanged, and forwards each
+call over stdio, one at a time. So everything above (limits, refusals, locking) applies
+to the page unchanged, and the page tests the server itself. It is a developer tool,
+not the product UI the current milestone (CLAUDE.md) defers. Unlike `seam-mcp` it opens a port, so:
+it binds 127.0.0.1 only; each API call must carry a random per-launch token in an
+`X-Seam-Token` header (a cross-site page cannot set it without a CORS preflight the
+page never grants); and the Host header must name the loopback address, which blocks
+DNS rebinding. The token travels in the URL fragment, so it never appears in a request
+line or a log. Agent-written text (diffs, notes, plans) is rendered as text, never as
+HTML. Tests drive a real `seam-mcp` child through the page's HTTP API.

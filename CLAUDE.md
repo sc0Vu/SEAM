@@ -92,6 +92,7 @@ seam_merge/          the one import package (PyPI: seam-merge); every module liv
   cli.py         `seam`: plan | run | status | add-goal | amend | inspect | resolve |
                  rework | cancel
   mcp_server.py  `seam-mcp`: the CLI as MCP tools (stdio); limits fixed at launch
+  mcp_ui.py      `seam-ui`: local page that drives a real seam-mcp child (dev tool)
 doc/
   architecture.md   FULL design — source of truth for the architecture
 ```
@@ -107,6 +108,7 @@ seam resolve|rework|rereview|cancel --task <id>  # a human's ruling on an escala
 seam amend --from-goal <id> --plan <new.json>  # change a goal's direction
 seam image build                            # build the sandbox image (once)
 seam proposals [--out goal.txt]             # draft a goal from workers' proposals
+seam-ui --state-dir <d> --repo <clone>      # local page to try every seam-mcp tool
 pytest && ruff check .                      # test + lint gate (use .venv/bin/)
 ```
 All but `image build` take `--state-dir` (default `./.seam`). The real-agent v1 run is
