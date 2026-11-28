@@ -1130,6 +1130,13 @@ one, can therefore neither aim SEAM at other paths nor start an uncapped run. To
 annotations mark the read-only and destructive tools, and the server's instructions
 tell the model to confirm with the user before rulings and spending.
 
+**Clients.** Any MCP client over stdio: Claude Code, Claude Desktop and the official
+`mcp` Python client were run against it; Cursor, Gemini CLI (both `mcpServers` JSON)
+and Codex CLI (`[mcp_servers]` TOML) are documented in the README from each client's
+own MCP setup, not yet run. This is about who *drives* SEAM; the agents doing the work
+inside it are Claude Code only, and another runtime needs a `Worker` adapter plus
+credential-proxy support for its vendor's API (§10, invariants 8 and 13).
+
 **Credential.** The server inherits the environment of the client that starts it, and
 passes it on to the `seam` processes. The real credential still reaches only the
 credential proxy (§10); it is never a tool argument or a tool output.

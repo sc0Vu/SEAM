@@ -205,7 +205,7 @@ are billed. Measured so far: greeter case 1 ≈ $0.05, boltons goals $0.67–$1.
 committer. Each task commit credits the models that wrote it with `Co-Authored-By`,
 and the trailers say which worker ran them: `git log --grep 'SEAM-Worker: backend-2'`.
 
-## Use it from Claude Code or Claude Desktop (MCP)
+## Use it from your coding agent (MCP)
 
 `seam-mcp` exposes SEAM as MCP tools: `environment` (versions, sandbox, credential
 name, limits), `status`, `inspect`, the rulings
@@ -213,12 +213,45 @@ name, limits), `status`, `inspect`, the rulings
 `answer_decisions`), plans (`list_plans`, `draft_plan`, `save_plan`, `show_plan`),
 `amend`, `run`, `evaluate`, the build loop (`loop_start`, `loop`), and the background
 jobs (`list_jobs`, and `job` for one job's log).
-Register it with Claude Code:
+It is a plain stdio MCP server, so any MCP client can drive SEAM: plan, run, watch,
+and rule on escalations from the agent you already use.
+
+**Claude Code** (tested):
 
 ```sh
 claude mcp add seam -- seam-mcp \
     --state-dir ~/seam-demo/x-state --repo ~/seam-demo/x --max-budget-usd 3
 ```
+
+**Claude Desktop** (tested), **Cursor**, **Gemini CLI** and most other clients take
+the same `mcpServers` JSON, each in its own file (`claude_desktop_config.json`,
+`.cursor/mcp.json` or `~/.cursor/mcp.json`, `~/.gemini/settings.json`):
+
+```json
+{
+  "mcpServers": {
+    "seam": {
+      "command": "seam-mcp",
+      "args": ["--state-dir", "/home/you/seam-demo/x-state",
+               "--repo", "/home/you/seam-demo/x", "--max-budget-usd", "3"]
+    }
+  }
+}
+```
+
+**Codex CLI** uses TOML in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.seam]
+command = "seam-mcp"
+args = ["--state-dir", "/home/you/seam-demo/x-state",
+        "--repo", "/home/you/seam-demo/x", "--max-budget-usd", "3"]
+```
+
+Use absolute paths, and give the full path to `seam-mcp` if the client does not
+inherit your shell's `PATH`. Tested: Claude Code, Claude Desktop, and the official
+`mcp` Python client. The others follow each client's documented MCP setup but have
+not been run against SEAM yet; please report what you find.
 
 Limits are set here, at launch, not by the client: one state dir, the repos a client
 may plan or run on (`--repo`, repeatable), and the most a single run or plan may spend.
@@ -247,6 +280,26 @@ seam-ui --state-dir ~/seam-demo/x-state --repo ~/seam-demo/x --max-budget-usd 3
 It takes the same launch limits, passed straight to `seam-mcp`. It listens on
 127.0.0.1 only. Every API call needs the random token in the URL it prints, and a
 Host header naming the loopback address.
+
+### Other agents doing the work
+
+The agent you drive SEAM *from* can be anything that speaks MCP. The agents that do the
+work *inside* SEAM are Claude Code today: workers, the reviewer and the planner, each
+behind its own interface (`Worker`, `Reviewer`, `Planner`; invariant 8). Pick any
+Claude model per role:
+
+```sh
+seam plan --model claude-fable-5-2 ...                       # the planner
+seam run  --model claude-sonnet-5-5 --reviewer-model claude-opus-5-5 ...
+```
+
+Another runtime (Codex CLI, Gemini CLI, Aider, ...) needs two things, neither built
+yet: an adapter in `seam_merge/workers/` implementing `Worker.run(task, worktree) ->
+WorkerResult` (edit only inside the worktree and the task's file scope, run in the
+sandbox, report cost), and credential-proxy support for that vendor's API, which
+today forwards only Anthropic's Messages API (doc/architecture.md §10). Without the
+second, the agent would need the real key inside its container, which SEAM refuses
+(invariant 13).
 
 ## Results
 
