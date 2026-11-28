@@ -263,10 +263,22 @@ def _start_job(cfg: Config, kind: str, argv: list[str]) -> str:
     The job runs under `run_job` in its own process and session, which appends the
     exit code to the log itself: the server may exit or restart mid-run (a client
     that starts one server per call, a Desktop restart) and `job` still sees it end.
+    Each job gets its own log: the id is its start second, with `-2`, `-3`, ... if
+    another job took that second, and the file is reserved atomically (`open "x"`), so
+    two jobs never share a log.
     """
     cfg.jobs.mkdir(parents=True, exist_ok=True)
-    job = f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}"
-    log_path = cfg.jobs / f"{job}.log"
+    stamp = f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}"
+    for n in range(1, 100):
+        job = stamp if n == 1 else f"{stamp}-{n}"
+        log_path = cfg.jobs / f"{job}.log"
+        try:
+            log_path.open("x").close()
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise ToolError("too many jobs started in one second; try again")
     subprocess.Popen([sys.executable, "-I", "-m", "seam_merge.mcp_server", JOB_FLAG,
                       str(log_path), *CLI, *argv],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

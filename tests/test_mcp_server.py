@@ -348,3 +348,11 @@ def test_list_plans_shows_saved_plans_newest_first(cfg):
     names = [line.split()[0] for line in text.splitlines()]
     assert names[-1] == "older" and set(names) == {"older", "newer", "broken"}
     assert "2 task(s)" in text and plan["goal"] in text and "not a valid plan" in text
+
+
+def test_jobs_started_in_the_same_second_get_their_own_logs(cfg, fake_jobs, monkeypatch):
+    monkeypatch.setattr(M.time, "strftime", lambda fmt: "20261129-120000")
+    ids = [M._start_job(cfg, "plan", ["plan"]) for _ in range(3)]
+    assert ids == ["plan-20261129-120000", "plan-20261129-120000-2", "plan-20261129-120000-3"]
+    logs = [FakePopen.started[i][FakePopen.started[i].index(M.JOB_FLAG) + 1] for i in range(3)]
+    assert len(set(logs)) == 3 and all(Path(p).exists() for p in logs)
