@@ -10,12 +10,12 @@ or plan may spend (`--max-budget-usd`). A client, or a prompt injected into one,
 cannot point SEAM at other paths or start an uncapped run.
 
 Tools: status, inspect, the human rulings (resolve, rework, rereview, cancel), plans (draft,
-list, save, show), amend (change a goal's direction), run, and job (a background job's
-log). `run` and `draft_plan` start `seam` (the CLI) as a background process and return at
-once; `run` takes the state dir's writer lock itself, so this server never writes
-task state concurrently with it (the single-writer condition for sqlite). Everything
-else goes through `cli.main`, so it gets the same checks, locking, and messages as
-the command line.
+list, save, show), amend (change a goal's direction), run, and the background jobs
+(list_jobs, and job for one job's log). `run` and `draft_plan` start `seam` (the CLI)
+as a background process and return at once; `run` takes the state dir's writer lock
+itself, so this server never writes task state concurrently with it (the single-writer
+condition for sqlite). Everything else goes through `cli.main`, so it gets the same
+checks, locking, and messages as the command line.
 
 Protocol: MCP over stdio, newline-delimited JSON-RPC 2.0, tools only. Stdlib only, as
 SEAM has no runtime dependencies. stdout carries protocol messages ONLY; logs go to
@@ -257,7 +257,7 @@ def _budget(cfg: Config, args: dict) -> float:
     return float(budget)
 
 
-def _start_job(cfg: Config, kind: str, argv: list[str]) -> str:
+def _start_job(cfg: Config, kind: str, argv: list[str], label: str = "") -> str:
     """Start `seam <argv>` detached, logging to jobs/<id>.log; return the job id.
 
     The job runs under `run_job` in its own process and session, which appends the
@@ -265,7 +265,8 @@ def _start_job(cfg: Config, kind: str, argv: list[str]) -> str:
     that starts one server per call, a Desktop restart) and `job` still sees it end.
     Each job gets its own log: the id is its start second, with `-2`, `-3`, ... if
     another job took that second, and the file is reserved atomically (`open "x"`), so
-    two jobs never share a log.
+    two jobs never share a log. The log starts with `[seam-mcp] job: <label>` (what
+    the job is, e.g. `plan test3`), which `list_jobs` shows.
     """
     cfg.jobs.mkdir(parents=True, exist_ok=True)
     stamp = f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -273,7 +274,8 @@ def _start_job(cfg: Config, kind: str, argv: list[str]) -> str:
         job = stamp if n == 1 else f"{stamp}-{n}"
         log_path = cfg.jobs / f"{job}.log"
         try:
-            log_path.open("x").close()
+            with log_path.open("x") as log:
+                log.write(f"{JOB_HEADER}{label or kind}\n")
             break
         except FileExistsError:
             continue
@@ -287,6 +289,9 @@ def _start_job(cfg: Config, kind: str, argv: list[str]) -> str:
 
 
 JOB_FLAG = "--run-job"
+JOB_HEADER = "[seam-mcp] job: "
+_JOB_EXIT = re.compile(r"\[seam-mcp\] exit (-?\d+)\s*$")
+_JOB_ID = re.compile(r"-(\d{8}-\d{6})(?:-(\d+))?$")
 
 
 def run_job(log_path: str, argv: list[str]) -> int:
@@ -318,7 +323,12 @@ def draft_plan(cfg: Config, args: dict) -> str:
         if not base.exists():
             raise ToolError(f"no saved plan {base.stem!r} to revise")
         argv += ["--base", str(base)]
-    job = _start_job(cfg, "plan", argv)
+    if "base" in args:
+        what = "in place" if args["base"] == name else f"from {args['base']}"
+        label = f"plan {name} (revision {what})"
+    else:
+        label = f"plan {name}"
+    job = _start_job(cfg, "plan", argv, label)
     return (f"started job {job}: planning (cap ${budget:.2f}). Poll `job` for progress; "
             f"when done, read it with show_plan name={name!r}, then `run` it.")
 
@@ -350,21 +360,60 @@ def run(cfg: Config, args: dict) -> str:
         if not isinstance(suite, str) or not suite.strip():
             raise ToolError("suite_cmd must be a non-empty command")
         argv += ["--suite-cmd", suite]  # runs in the sandbox, like every test run
-    job = _start_job(cfg, "run", argv)
+    job = _start_job(cfg, "run", argv,
+                     f"run {args.get('plan', '(resume)')} on {repo.name}, cap ${budget:.2f}")
     return (f"started job {job}: team run (cap ${budget:.2f}). Poll `status` for task "
             "states and `job` for the run's log.")
 
 
+def _job_state(text: str) -> tuple[str, int | None]:
+    """(state, exit code) from a job log: finished once the wrapper wrote its exit."""
+    done = _JOB_EXIT.search(text)
+    if not done:
+        return "running", None
+    code = int(done.group(1))
+    return ("finished" if code == 0 else f"FAILED exit {code}"), code
+
+
+def _job_order(path: Path) -> tuple[str, int]:
+    """Start order from the id (`<kind>-<YYYYmmdd-HHMMSS>[-n]`), across kinds."""
+    m = _JOB_ID.search(path.stem)
+    return (m.group(1), int(m.group(2) or 1)) if m else ("", 0)
+
+
+def list_jobs(cfg: Config, args: dict) -> str:
+    """One line per background job, newest first: id, state, last output, label."""
+    logs = sorted(cfg.jobs.glob("*.log"), key=_job_order, reverse=True) \
+        if cfg.jobs.exists() else []
+    lines = []
+    for path in logs[:LIST_JOBS_MAX]:
+        text = path.read_text(errors="replace")
+        first = text.split("\n", 1)[0]
+        label = first[len(JOB_HEADER):] if first.startswith(JOB_HEADER) else "(no label)"
+        state, _ = _job_state(text)
+        last = time.strftime("%m-%d %H:%M", time.localtime(path.stat().st_mtime))
+        lines.append(f"{path.stem:<28} {state:<14} last output {last}  {label}")
+    more = len(logs) - LIST_JOBS_MAX
+    if more > 0:
+        lines.append(f"... and {more} older job(s)")
+    return "\n".join(lines) or "no jobs yet (draft_plan and run start them)"
+
+
+LIST_JOBS_MAX = 30
+
+
 def job(cfg: Config, args: dict) -> str:
     if "job" not in args:
-        logs = sorted(cfg.jobs.glob("*.log")) if cfg.jobs.exists() else []
-        return "jobs: " + (", ".join(p.stem for p in logs[-20:]) or "none")
+        return list_jobs(cfg, args)
     path = cfg.jobs / f"{_name(args, 'job')}.log"
     if not path.exists():
         raise ToolError(f"no job {path.stem!r}")
     text = path.read_text(errors="replace")
-    done = re.search(r"\[seam-mcp\] exit (-?\d+)\s*$", text)
-    state = f"finished, exit {done.group(1)}" if done else "running (or the server restarted)"
+    state, code = _job_state(text)
+    if code is not None:
+        state = f"finished, exit {code}"
+    else:
+        state = "running (no exit recorded yet)"
     return f"job {path.stem}: {state}\n\n" + text[-6000:]
 
 
@@ -436,6 +485,9 @@ TOOLS = [
                          "suite_cmd": {"type": "string",
                                        "description": "the FULL test suite command"}},
           "required": ["budget_usd"]}, run),
+    Tool("list_jobs", "List background jobs (draft_plan, run), newest first: id, "
+         "state (running, finished, FAILED exit N), time of last output, and what the "
+         "job is.", {"properties": {}}, list_jobs, read_only=True),
     Tool("job", "A background job's status and log tail; without `job`, list jobs.",
          {"properties": {"job": {"type": "string"}}}, job, read_only=True),
 ]

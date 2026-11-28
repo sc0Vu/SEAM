@@ -83,7 +83,7 @@ def test_tools_are_listed_with_schemas_and_hints(cfg):
     tools = M.handle(cfg, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
     by = {t["name"]: t for t in tools}
     assert set(by) == {"status", "inspect", "resolve", "rework", "rereview", "cancel", "amend",
-                       "draft_plan", "list_plans",
+                       "draft_plan", "list_plans", "list_jobs",
                        "save_plan", "show_plan", "run", "job"}
     assert by["status"]["annotations"]["readOnlyHint"] is True
     assert by["list_plans"]["annotations"]["readOnlyHint"] is True
@@ -227,7 +227,7 @@ def test_draft_plan_revises_a_saved_plan_by_name_only(cfg, fake_jobs):
 
 
 def test_job_reports_progress_and_exit(cfg):
-    assert call(cfg, "job")[0] == "jobs: none"
+    assert call(cfg, "job")[0].startswith("no jobs yet")
     cfg.jobs.mkdir(parents=True)
     (cfg.jobs / "run-1.log").write_text("running 2 worker(s)\n")
     assert "running" in call(cfg, "job", job="run-1")[0]
@@ -356,3 +356,27 @@ def test_jobs_started_in_the_same_second_get_their_own_logs(cfg, fake_jobs, monk
     assert ids == ["plan-20261129-120000", "plan-20261129-120000-2", "plan-20261129-120000-3"]
     logs = [FakePopen.started[i][FakePopen.started[i].index(M.JOB_FLAG) + 1] for i in range(3)]
     assert len(set(logs)) == 3 and all(Path(p).exists() for p in logs)
+
+
+def test_list_jobs_says_what_each_job_is_and_how_it_ended(cfg, fake_jobs, monkeypatch):
+    call(cfg, "save_plan", name="c1", plan=json.loads((EXAMPLES / "case1.json").read_text()))
+    stamps = iter(["20261129-100000", "20261129-110000", "20261129-120000"])
+    monkeypatch.setattr(M.time, "strftime",
+                        lambda fmt, *a: next(stamps) if fmt == "%Y%m%d-%H%M%S" else "t")
+    plan_job = call(cfg, "draft_plan", goal="g", name="d1", budget_usd=1)[0].split()[2][:-1]
+    rev_job = call(cfg, "draft_plan", goal="g", name="c1", base="c1", budget_usd=1)[0] \
+        .split()[2][:-1]
+    run_job = call(cfg, "run", plan="c1", budget_usd=1)[0].split()[2][:-1]
+    (cfg.jobs / f"{plan_job}.log").write_text(
+        (cfg.jobs / f"{plan_job}.log").read_text() + "boom\n\n[seam-mcp] exit 1\n")
+    (cfg.jobs / f"{rev_job}.log").write_text(
+        (cfg.jobs / f"{rev_job}.log").read_text() + "wrote\n\n[seam-mcp] exit 0\n")
+    text, failed = call(cfg, "list_jobs")
+    assert not failed
+    lines = text.splitlines()
+    assert [ln.split()[0] for ln in lines] == [run_job, rev_job, plan_job]  # newest first
+    assert "running" in lines[0] and "run c1 on repo, cap $1.00" in lines[0]
+    assert "finished" in lines[1] and "plan c1 (revision in place)" in lines[1]
+    assert "FAILED exit 1" in lines[2] and lines[2].endswith("plan d1")
+    assert call(cfg, "job")[0] == text  # `job` without an id lists the same
+    assert call(cfg, "job", job=plan_job)[0].startswith(f"job {plan_job}: finished, exit 1")

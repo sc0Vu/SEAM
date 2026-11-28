@@ -94,7 +94,7 @@ pre.out.error { background: var(--err-bg); color: var(--err); }
 // diffs, notes and plans are agent-written text.
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get("token") || "";
 const GROUPS = [
-  ["Observe", ["status", "inspect", "job"]],
+  ["Observe", ["status", "list_jobs", "job", "inspect"]],
   ["Plan", ["list_plans", "draft_plan", "show_plan", "save_plan"]],
   ["Execute", ["run", "amend"]],
   ["Rulings", ["resolve", "rework", "rereview", "cancel"]],
@@ -223,7 +223,7 @@ function select(name, prefill = {}) {
   const go = el("button", { className: "primary", textContent: "Call " + name });
   const row = el("div", { className: "row" }, [go]);
   let auto = null;
-  if (name === "status" || name === "job") {
+  if (name === "status" || name === "job" || name === "list_jobs") {
     auto = el("input", { type: "checkbox" });
     row.append(el("label", {}, [auto, " auto-refresh every 5 s"]));
   }
@@ -246,7 +246,7 @@ function select(name, prefill = {}) {
     clearInterval(timer); timer = null;
     if (auto.checked) { fire(); timer = setInterval(fire, 5000); }
   };
-  if ((name === "status" || name === "list_plans") && !given) fire();
+  if ((name === "status" || name === "list_plans" || name === "list_jobs") && !given) fire();
   return { fire, auto };
 }
 
@@ -277,8 +277,9 @@ function show(name, args, res) {
     const state = exit === null ? "running" : exit === 0 ? "finished" : `FAILED (exit ${exit})`;
     $("result-line").append(` · ${state}`);
     if (failed) $("result-line").firstChild.className = "bad";
-    if (exit === 0 && JOB_PLAN[args.job]) {
-      const plan = JOB_PLAN[args.job];
+    const labelled = /^\[seam-mcp\] job: plan (\S+)/m.exec(res.text);
+    const plan = JOB_PLAN[args.job] || (labelled && labelled[1]);
+    if (exit === 0 && plan) {
       $("extra").replaceChildren(el("div", { className: "row", style: "margin-top:10px" }, [
         el("button", { className: "primary", textContent: `Open plan ${plan}`,
                        onclick: () => { select("show_plan", { name: plan }); openPlan(plan); } })]));
@@ -294,6 +295,7 @@ function show(name, args, res) {
   if (name === "inspect") rulingButtons(args.task, extra);
   if (name === "status") taskLinks(res.text, extra);
   if (name === "list_plans") planLinks(res.text, extra);
+  if (name === "list_jobs" || (name === "job" && !args.job)) jobLinks(res.text, extra);
 }
 
 function planEditor(planName, text, extra) {
@@ -356,6 +358,24 @@ function rulingButtons(task, extra) {
     el("div", { className: "row" }, ["resolve", "rework", "rereview", "cancel"].filter((n) => TOOLS[n])
       .map((n) => el("button", { className: "secondary", textContent: n,
                                  onclick: () => select(n, { task }) }))));
+}
+
+function jobLinks(text, extra) {
+  // One row per job line: watch it (polls until it ends), and open a plan a
+  // finished planning job wrote.
+  const rows = text.split("\n").map((l) =>
+    /^([A-Za-z0-9][A-Za-z0-9_.-]*)\s+(running|finished|FAILED exit -?\d+)\s.*?\d\d:\d\d {2}(.*)$/.exec(l))
+    .filter(Boolean).slice(0, 30);
+  for (const [, id, state, label] of rows) {
+    const plan = /^plan (\S+)/.exec(label);
+    extra.append(el("div", { className: "row", style: "margin-top:6px" }, [
+      el("button", { className: "secondary", textContent: state === "running" ? `Watch ${id}` : `Log ${id}`,
+                     onclick: () => watchJob(id) }),
+      ...(plan && state === "finished" ? [el("button", { className: "secondary",
+        textContent: `Open plan ${plan[1]}`,
+        onclick: () => { select("show_plan", { name: plan[1] }); openPlan(plan[1]); } })] : []),
+      el("span", { className: "hint", textContent: ` ${state} · ${label}` })]));
+  }
 }
 
 function planLinks(text, extra) {

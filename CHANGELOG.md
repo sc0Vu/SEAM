@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **MCP `list_jobs`**: background jobs newest first, with state (running, finished,
+  FAILED exit N), time of last output and what each job is (`plan test3`, `run c1
+  on repo, cap $1.00`); `job` without an id returns the same. In `seam-ui`, each row
+  has a button to watch or read the job, and a finished planning job can open its
+  plan.
+- **Fix:** two jobs started in the same second no longer write into one log.
 - **MCP `list_plans`**: saved plans, newest first, with task count, save time and
   goal. In `seam-ui` it opens with a button per plan that loads it into the editor.
 - **Revise a plan in place**: `seam plan --base p.json --out p.json` (MCP `draft_plan`

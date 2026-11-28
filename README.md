@@ -200,7 +200,8 @@ and the trailers say which worker ran them: `git log --grep 'SEAM-Worker: backen
 
 `seam-mcp` exposes SEAM as MCP tools: `status`, `inspect`, the rulings
 (`resolve`, `rework`, `rereview`, `cancel`), plans (`list_plans`, `draft_plan`, `save_plan`, `show_plan`),
-`amend`, `run`, and `job` (a background job's log). Register it with Claude Code:
+`amend`, `run`, and the background jobs (`list_jobs`, and `job` for one job's log).
+Register it with Claude Code:
 
 ```sh
 claude mcp add seam -- seam-mcp \
