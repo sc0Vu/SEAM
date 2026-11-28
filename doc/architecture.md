@@ -1317,7 +1317,7 @@ goal ─▶ CLARIFY ─▶ SPEC (elephant) ─▶ PLAN ─▶ GOLDFISH REVIEW �
    settled finding comes back) goes to the human. Settled findings are not reopened.
 6. **Approve, then run.** A plan never runs by itself.
 
-### 15.2 The build loop (`seam loop`)
+### 15.2 The build loop (`seam loop`) — built (2026-11-29), not yet run with real agents
 
 ```
 plan_k ─▶ run ─▶ escalation? ─yes─▶ PAUSE for a human ruling (§3); never auto-resolved
@@ -1366,6 +1366,28 @@ plan_k ─▶ run ─▶ escalation? ─yes─▶ PAUSE for a human ruling (§3)
   reappears after the task meant to fix it merged, or the same task escalates in two
   rounds); or an escalation (pause, not stop). Every stop names its reason and the
   next step.
+
+*Built.* `coordinator/loop.py` decides and runs nothing: `LoopState` (saved as
+`<state-dir>/loop.json` after every step) and `advance` functions for each outcome
+(`after_run`, `after_evaluate`, `after_revise`, `approve`, `after_amend`, `resume`,
+`stop`), plus `drive`, which carries the phases out through injected steps. `seam
+loop` (cli.py, `CliSteps`) performs each step as the ordinary command in-process —
+`run` (with the plan on the first round), `evaluate` (the current plan plus every
+earlier round's passed acceptance tests, keyed `key@goal`, as a regression check),
+`plan --base --base-goal` with the evaluation's `revision_goal`, and `amend` to the
+goal `<name>-r<k>` — so their checks, locks and budgets apply unchanged; the loop
+holds only its own `loop.lock`, never the writer lock. Budget: one ceiling for runs
+and revisions together (run spend carries across amended goals, §8; revision cost is
+read from the plan file's `cost_usd`). Phases that wait for the human: `approve`
+(`seam loop --approve`, after editing the pending plan if wanted) and `paused`
+(escalations; `seam loop` resumes once none is left). Stops: complete; budget; the
+round cap (`--max-rounds`, revisions); no progress (blocking gaps did not go down
+after a revision); a run stopped by a limit; `--stop`. `--auto` skips `approve` and
+warns at launch; escalations still pause it. Sandbox flags are fixed when the loop
+starts, and continuing it with a different `--unsafe-host` is refused. Tests cover
+every decision, the driver over scripted steps (approval, auto, escalation pause,
+no-progress stop, a failing step leaving its phase to retry) and the commands each
+step builds; no loop has been run with real agents yet.
 
 ### 15.3 Further plan suggestions (from measured failures)
 

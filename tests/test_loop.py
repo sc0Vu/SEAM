@@ -1,0 +1,295 @@
+"""The build loop (seam_merge/coordinator/loop.py, doc §15.2): its decisions, and the
+driver over fake steps. No model calls and no real runs: the steps are scripted, so
+what is tested is the order of steps, where it waits for the human, and every stop."""
+
+import json
+
+import pytest
+
+from seam_merge import cli
+from seam_merge.coordinator import loop as L
+
+EXAMPLES_PLAN = "examples/greeter/case1.json"
+
+
+def state(**kw):
+    return L.LoopState(plan="p.json", goal="g", budget_usd=5.0, **kw)
+
+
+def ev(blocking=0, complete=None, passed=(), goal="fix it"):
+    gaps = [{"task": f"t{i}", "kind": "not done", "detail": "x"} for i in range(blocking)]
+    return {"complete": blocking == 0 if complete is None else complete, "gaps": gaps,
+            "passed": list(passed), "target": "main@abc", "revision_goal": goal}
+
+
+# -- decisions ----------------------------------------------------------------------
+
+def test_escalations_pause_and_a_limit_stops_after_a_run():
+    s = state()
+    L.after_run(s, escalated=[3], stopped="")
+    assert s.phase == L.PAUSED and "[3]" in s.reason and "rule on them" in s.reason
+    s = state()
+    L.after_run(s, escalated=[], stopped="budget")
+    assert s.phase == L.STOPPED and "budget" in s.reason
+    s = state()
+    L.after_run(s, [], "")
+    assert s.phase == L.EVALUATE
+
+
+def test_evaluation_decides_done_revise_or_stop():
+    s = state()
+    L.after_evaluate(s, ev(0))
+    assert s.phase == L.DONE and s.history[-1]["complete"]
+    s = state()
+    L.after_evaluate(s, ev(3))
+    assert s.phase == L.REVISE and s.history[-1]["revision_goal"] == "fix it"
+    s.round = 2
+    L.after_evaluate(s, ev(3))  # the revision did not reduce the gaps
+    assert s.phase == L.STOPPED and s.reason.startswith("no progress: 3")
+    s = state(max_rounds=1)
+    s.round = 2
+    L.after_evaluate(s, ev(2))
+    assert s.phase == L.STOPPED and "round cap" in s.reason
+    s = state(planning_usd=5.0)
+    L.after_evaluate(s, ev(2))
+    assert s.phase == L.STOPPED and "budget" in s.reason
+
+
+def test_progress_lets_the_loop_go_on():
+    s = state()
+    L.after_evaluate(s, ev(3))
+    s.round = 2
+    L.after_evaluate(s, ev(1))
+    assert s.phase == L.REVISE
+
+
+def test_a_revised_plan_waits_for_approval_unless_auto():
+    s = state()
+    L.after_revise(s, "r2.json", 0.1)
+    assert s.phase == L.APPROVE and s.pending == "r2.json" and s.planning_usd == 0.1
+    with pytest.raises(L.LoopError, match="nothing to approve"):
+        L.approve(state())
+    L.approve(s)
+    assert s.phase == L.AMEND
+    a = state(auto=True)
+    L.after_revise(a, "r2.json", 0.1)
+    assert a.phase == L.AMEND
+    broke = state(planning_usd=4.95)
+    L.after_revise(broke, "r2.json", 0.1)
+    assert broke.phase == L.STOPPED and "planning" in broke.reason
+
+
+def test_amend_starts_the_next_round_on_the_new_plan():
+    s = state(pending="r2.json", phase=L.AMEND)
+    L.after_amend(s, "g-r2")
+    assert (s.plan, s.goal, s.round, s.phase, s.pending) == ("r2.json", "g-r2", 2, L.RUN, None)
+
+
+def test_passing_work_is_kept_and_rechecked_in_later_rounds():
+    s = state()
+    tasks = [{"key": "laps", "acceptance": {"scenario": "s", "code": "c"}},
+             {"key": "hud"}, {"key": "menu", "acceptance": {"scenario": "s", "code": "m"}}]
+    L.remember_passed(s, tasks, ["laps", "hud"])
+    L.remember_passed(s, tasks, ["laps"])  # no duplicates
+    assert s.accepted == [{"key": "laps", "goal": "g",
+                           "acceptance": {"scenario": "s", "code": "c"}}]
+    assert L.regression_tasks(s, set()) == []  # same goal: the plan evaluates it itself
+    s.goal = "g-r2"
+    (reg,) = L.regression_tasks(s, set())
+    assert reg["key"] == "laps@g" and reg["acceptance"]["code"] == "c"
+    assert L.regression_tasks(s, {"laps"}) == []  # the current plan still has it
+
+
+def test_state_round_trips_and_a_missing_one_is_explained(tmp_path):
+    s = state(settings={"name": "g"})
+    s.history.append({"round": 1})
+    s.save(tmp_path / "loop.json")
+    assert L.LoopState.load(tmp_path / "loop.json") == s
+    with pytest.raises(L.LoopError, match="no loop"):
+        L.LoopState.load(tmp_path / "nope.json")
+
+
+# -- the driver ---------------------------------------------------------------------
+
+class Steps:
+    """Scripted steps: evaluations come from `evals`, runs from `runs`."""
+
+    def __init__(self, evals, runs=None):
+        self.evals, self.runs, self.log = list(evals), list(runs or []), []
+
+    def plan_tasks(self, s):
+        return []
+
+    def run(self, s):
+        self.log.append(("run", s.goal))
+        return self.runs.pop(0) if self.runs else ([], "")
+
+    def evaluate(self, s):
+        self.log.append(("evaluate", s.goal))
+        return self.evals.pop(0)
+
+    def revise(self, s, goal):
+        self.log.append(("revise", goal))
+        return f"r{s.round + 1}.json", 0.05
+
+    def amend(self, s):
+        self.log.append(("amend", s.pending))
+        return f"g-r{s.round + 1}"
+
+
+def test_a_round_runs_evaluates_revises_then_waits_for_approval():
+    saves = []
+    steps = Steps([ev(2), ev(0)])
+    s = L.drive(state(), steps, saves.append, log=lambda m: None)
+    assert s.phase == L.APPROVE and steps.log == [("run", "g"), ("evaluate", "g"),
+                                                  ("revise", "fix it")]
+    assert len(saves) == 3  # after every step
+    L.approve(s)
+    L.drive(s, steps, saves.append, log=lambda m: None)
+    assert s.phase == L.DONE and s.round == 2
+    assert steps.log[3:] == [("amend", "r2.json"), ("run", "g-r2"), ("evaluate", "g-r2")]
+
+
+def test_auto_goes_round_to_round_without_waiting():
+    steps = Steps([ev(3), ev(1), ev(0)])
+    s = L.drive(state(auto=True), steps, lambda s: None, log=lambda m: None)
+    assert s.phase == L.DONE and s.round == 3
+    assert [k for k, _ in steps.log].count("amend") == 2
+
+
+def test_auto_still_pauses_on_an_escalation_and_stops_without_progress():
+    steps = Steps([ev(2)], runs=[([7], "")])
+    s = L.drive(state(auto=True), steps, lambda s: None, log=lambda m: None)
+    assert s.phase == L.PAUSED and steps.log == [("run", "g")]
+    L.resume(s)
+    steps.evals = [ev(2), ev(2)]
+    L.drive(s, steps, lambda s: None, log=lambda m: None)
+    assert s.phase == L.STOPPED and s.reason.startswith("no progress")
+
+
+def test_a_failing_step_leaves_the_phase_to_retry():
+    class Broken(Steps):
+        def evaluate(self, s):
+            raise L.LoopError("sandbox down")
+    s = state(phase=L.EVALUATE)
+    with pytest.raises(L.LoopError):
+        L.drive(s, Broken([]), lambda s: None, log=lambda m: None)
+    assert s.phase == L.EVALUATE
+
+
+# -- the CLI ------------------------------------------------------------------------
+
+@pytest.fixture
+def fake_steps(monkeypatch):
+    made = []
+
+    class FakeCliSteps(Steps):
+        def __init__(self, repo, state_dir):
+            super().__init__(FakeCliSteps.evals)
+            made.append(self)
+
+        def _goal_tasks(self, goal):
+            return []
+
+    FakeCliSteps.evals = []
+    monkeypatch.setattr(cli, "CliSteps", FakeCliSteps)
+    return FakeCliSteps
+
+
+def test_seam_loop_start_wait_approve_finish(tmp_path, fake_steps, capsys):
+    base = ["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s")]
+    fake_steps.evals = [ev(2)]
+    assert cli.main([*base, "--plan", EXAMPLES_PLAN, "--budget-usd", "3"]) == 0
+    out = capsys.readouterr().out
+    assert "loop: round 1, approve: review the revised plan r2.json" in out
+    saved = json.loads((tmp_path / "s" / "loop.json").read_text())
+    assert saved["phase"] == "approve" and saved["settings"]["name"].startswith("v1-case-1")
+    # a second loop cannot start while this one is open
+    assert cli.main([*base, "--plan", EXAMPLES_PLAN]) == 1
+    assert "in progress" in capsys.readouterr().err
+    # continuing without approval just reports
+    assert cli.main(base) == 0 and "approve" in capsys.readouterr().out
+    fake_steps.evals = [ev(0)]
+    assert cli.main([*base, "--approve"]) == 0
+    assert "loop: round 2, done: complete" in capsys.readouterr().out
+    assert cli.main([*base, "--status"]) == 0
+    assert "round 1: 2 blocking gap(s)" in capsys.readouterr().out
+
+
+def test_seam_loop_stop_and_sandbox_consistency(tmp_path, fake_steps, capsys):
+    base = ["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s")]
+    fake_steps.evals = [ev(2)]
+    assert cli.main([*base, "--plan", EXAMPLES_PLAN]) == 0
+    assert cli.main([*base, "--unsafe-host"]) == 1  # started without it
+    assert "the same way" in capsys.readouterr().err
+    assert cli.main([*base, "--stop"]) == 0
+    assert "stopped: stopped by the human" in capsys.readouterr().out
+    assert cli.main([*base, "--plan", EXAMPLES_PLAN]) == 0  # a stopped loop can be replaced
+
+
+def test_auto_warns(tmp_path, fake_steps, capsys):
+    fake_steps.evals = [ev(0)]
+    assert cli.main(["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s"),
+                     "--plan", EXAMPLES_PLAN, "--auto"]) == 0
+    assert "WITHOUT your approval" in capsys.readouterr().err
+
+
+def test_cli_steps_run_the_ordinary_commands(tmp_path, monkeypatch):
+    """Each step is the command a human would type, with the loop's settings."""
+    calls = []
+
+    def fake_main(argv):
+        calls.append(argv)
+        if argv[0] == "plan":  # the revision writes its plan with its cost
+            out = argv[argv.index("--out") + 1]
+            open(out, "w").write(json.dumps({"goal": "g", "cost_usd": 0.07, "tasks": [
+                {"key": "a", "type": "backend", "description": "d", "file_scope": ["a"]}]}))
+        return 0
+
+    monkeypatch.setattr(cli, "main", fake_main)
+    steps = cli.CliSteps(tmp_path / "repo", tmp_path / "s")
+    monkeypatch.setattr(steps, "_goal_tasks", lambda goal: [])
+    s = L.LoopState(plan="/p/plan.json", goal="g", budget_usd=3.0, planning_usd=0.5,
+                    settings={"name": "g", "workers": 2, "target": "main", "suite_cmd": "pytest",
+                              "image": "img", "runtime": "podman", "unsafe_host": False,
+                              "model": "m", "reviewer_model": "r", "plan_budget": 0.8})
+    assert steps.run(s) == ([], "")
+    run = calls[-1]
+    assert run[run.index("--budget-usd") + 1] == "2.5000"  # the loop budget less planning
+    assert run[run.index("--plan") + 1] == "/p/plan.json" and "--goal" in run  # first load
+    assert run[run.index("--runtime") + 1] == "podman" and "--reviewer-model" in run
+    path, cost = steps.revise(s, "close the gaps")
+    rev = calls[-1]
+    assert rev[rev.index("--base") + 1] == "/p/plan.json"
+    assert rev[rev.index("--base-goal") + 1] == "g"
+    assert rev[rev.index("--goal") + 1] == "close the gaps"
+    assert rev[rev.index("--budget-usd") + 1] == "0.8000" and cost == 0.07
+    assert path == str(tmp_path / "s" / "plans" / "g-r2.json")
+    s.pending = path
+    assert steps.amend(s) == "g-r2"
+    assert calls[-1][:6] == ["amend", "--state-dir", str(tmp_path / "s"), "--from-goal", "g",
+                             "--plan"]
+    monkeypatch.setattr(cli, "main", lambda argv: 1)
+    with pytest.raises(L.LoopError, match="the run failed"):
+        steps.run(s)
+
+
+def test_cli_steps_evaluate_includes_earlier_rounds(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_eval(args, plan, progress):
+        seen["keys"] = [t["key"] for t in plan.tasks]
+        seen["progress"] = progress
+        from seam_merge.coordinator.evaluate import Evaluation
+        return Evaluation(plan.goal, "main@x", tuple(seen["keys"]))
+
+    monkeypatch.setattr(cli, "evaluate_on_target", fake_eval)
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"goal": "g-r2", "tasks": [
+        {"key": "hud", "type": "backend", "description": "d", "file_scope": ["h"]}]}))
+    s = L.LoopState(plan=str(plan), goal="g-r2", budget_usd=1, settings={
+        "target": "main", "image": "img"},
+        accepted=[{"key": "laps", "goal": "g", "acceptance": {"scenario": "s", "code": "c"}}])
+    out = cli.CliSteps(tmp_path, tmp_path / "s").evaluate(s)
+    assert seen["keys"] == ["hud", "laps@g"] and seen["progress"]["laps@g"].state == "merged"
+    assert out["complete"] and (tmp_path / "s" / "evaluations" / "g-r2.json").exists()

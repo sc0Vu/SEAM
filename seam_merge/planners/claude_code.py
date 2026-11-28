@@ -253,7 +253,7 @@ def plan_to_json(draft: PlanDraft, goal_text: str, decisions: list[dict] | None 
     the plan checks (each a list of findings, e.g. `claim_check`, `unprobed_claims`,
     `test_cmd_gaps`) kept alongside for the human who reviews it."""
     out = {"goal": draft.plan.goal, "goal_text": goal_text,
-           "planner_notes": draft.notes}
+           "planner_notes": draft.notes, "cost_usd": round(draft.cost_usd, 4)}
     if draft.plan.spec:
         out["spec"] = draft.plan.spec
     out["tasks"] = draft.plan.tasks

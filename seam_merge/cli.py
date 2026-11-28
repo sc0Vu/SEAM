@@ -7,9 +7,12 @@ The only place that prints or exits; everything below raises typed exceptions.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
+import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +22,7 @@ from pathlib import Path
 
 from seam_merge import __version__
 from seam_merge.coordinator import escalation
+from seam_merge.coordinator import loop as loop_
 from seam_merge.coordinator.claims import check_acceptance, check_claims, unprobed_claims
 from seam_merge.coordinator.clarify import (
     decided_goal,
@@ -28,7 +32,7 @@ from seam_merge.coordinator.clarify import (
     parse_stack,
     with_stack,
 )
-from seam_merge.coordinator.evaluate import TaskProgress, evaluate
+from seam_merge.coordinator.evaluate import BLOCKING, Evaluation, TaskProgress, evaluate
 from seam_merge.coordinator.lead import Budget, Lead, Plan, PlanError, goal_budget, load_plan
 from seam_merge.coordinator.plan_checks import check_test_cmds, plan_changes
 from seam_merge.coordinator.revision import TrimmedBase, trim_base
@@ -336,29 +340,214 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     acceptance test there in the sandbox and list the gaps. No model calls."""
     plan = load_plan(args.plan)
     goal = args.goal or plan.goal
+    ev = evaluate_on_target(args, plan, plan_progress(args.state_dir, goal))
+    _print_evaluation(ev, goal, len(plan.tasks))
+    if args.out:
+        Path(args.out).write_text(json.dumps(ev.to_dict(), indent=2) + "\n")
+        print(f"wrote {args.out}")
+
+
+def evaluate_on_target(args: argparse.Namespace, plan: Plan,
+                       progress: dict[str, TaskProgress]) -> Evaluation:
+    """Export `args.target` and judge `plan` on it in the sandbox (`evaluate`)."""
     repo = GitRepo(args.repo)
     if not repo.has_commit(args.target):
         raise PreflightError(f"{args.target!r} has no commits: nothing has merged yet")
-    progress = plan_progress(args.state_dir, goal)
     preflight_sandbox(args, sandbox_for(args))
     scratch = args.state_dir / "tmp"
     scratch.mkdir(parents=True, exist_ok=True)
     sha = repo.rev_parse(args.target)
     with tempfile.TemporaryDirectory(prefix="seam-eval-", dir=scratch) as d:
         repo.export(sha, Path(d))
-        ev = evaluate(load_plan(args.plan), progress, Path(d), sandbox_for(args),
-                      target=f"{args.target}@{sha[:10]}")
-    print(f"evaluated goal {goal!r} on {ev.target}: {len(plan.tasks)} task(s)")
+        return evaluate(plan, progress, Path(d), sandbox_for(args),
+                        target=f"{args.target}@{sha[:10]}")
+
+
+def _print_evaluation(ev: Evaluation, goal: str, n_tasks: int) -> None:
+    print(f"evaluated goal {goal!r} on {ev.target}: {n_tasks} task(s)")
     if ev.passed:
         print(f"  acceptance passes: {', '.join(ev.passed)}")
     for g in ev.gaps:
         print(f"  {g.kind.upper()} {g.task}: {g.detail}")
-    blocking = [g for g in ev.gaps if g.kind in ("broken", "not done", "unchecked")]
+    blocking = [g for g in ev.gaps if g.kind in BLOCKING]
     print("\nCOMPLETE: every task merged and its acceptance passes on the merged tree"
           if ev.complete else f"\nNOT COMPLETE: {len(blocking)} gap(s) to close")
-    if args.out:
-        Path(args.out).write_text(json.dumps(ev.to_dict(), indent=2) + "\n")
-        print(f"wrote {args.out}")
+
+
+# -- the build loop (doc §15.2) ------------------------------------------------------
+
+LOOP_FILE = "loop.json"
+AUTO_WARNING = ("WARNING: --auto: revised plans go in WITHOUT your approval. The AI lead "
+                "has not been measured planning unattended (CLAUDE.md milestone), so "
+                "this is unmeasured. Escalations still pause the loop.")
+
+
+class CliSteps:
+    """The loop's steps as the ordinary commands, run in this process: each takes its
+    own locks and checks, exactly as when a human types it."""
+
+    def __init__(self, repo: Path, state_dir: Path) -> None:
+        self.repo, self.state_dir = repo, state_dir
+
+    def _sandbox(self, s: dict) -> list[str]:
+        if s.get("unsafe_host"):
+            return ["--unsafe-host"]
+        return ["--image", s["image"]] + (["--runtime", s["runtime"]] if s.get("runtime") else [])
+
+    def _model(self, s: dict, reviewer: bool = False) -> list[str]:
+        out = ["--model", s["model"]] if s.get("model") else []
+        if reviewer and s.get("reviewer_model"):
+            out += ["--reviewer-model", s["reviewer_model"]]
+        return out
+
+    def _main(self, argv: list[str], what: str) -> None:
+        if main(argv) != 0:
+            raise loop_.LoopError(f"{what} failed (output above); fix it, then continue "
+                                  "the loop with `seam loop`")
+
+    def _goal_tasks(self, goal: str):
+        db = self.state_dir / "seam.sqlite"
+        if not db.exists():
+            return []
+        store = TaskStore(db)
+        try:
+            return [t for t in store.list() if t.spec.goal_id == goal]
+        finally:
+            store.close()
+
+    def plan_tasks(self, state: loop_.LoopState) -> list[dict]:
+        return load_plan(state.plan).tasks
+
+    def run(self, state: loop_.LoopState) -> tuple[list[int], str]:
+        s = state.settings
+        argv = ["run", "--repo", str(self.repo), "--state-dir", str(self.state_dir),
+                "--budget-usd", f"{state.run_budget():.4f}", "--workers", str(s["workers"]),
+                "--target", s["target"], "--suite-cmd", s["suite_cmd"],
+                *self._sandbox(s), *self._model(s, reviewer=True)]
+        if not self._goal_tasks(state.goal):
+            argv += ["--plan", state.plan, "--goal", state.goal]
+        self._main(argv, "the run")
+        tasks = self._goal_tasks(state.goal)
+        escalated = [t.id for t in tasks if t.state == State.NEEDS_HUMAN]
+        unfinished = [t.id for t in tasks
+                      if t.state not in TERMINAL and t.state != State.NEEDS_HUMAN]
+        stopped = (f"task(s) {unfinished} unfinished: a limit (budget, token cap, rate "
+                   "limits) stopped the run" if unfinished else "")
+        return escalated, stopped
+
+    def evaluate(self, state: loop_.LoopState) -> dict:
+        s = state.settings
+        plan = load_plan(state.plan)
+        regressions = loop_.regression_tasks(state, {t["key"] for t in plan.tasks})
+        full = Plan(goal=plan.goal, tasks=plan.tasks + regressions, spec=plan.spec)
+        progress = {**plan_progress(self.state_dir, state.goal),
+                    **{r["key"]: TaskProgress("merged") for r in regressions}}
+        ns = argparse.Namespace(repo=self.repo, state_dir=self.state_dir, target=s["target"],
+                                image=s["image"], runtime=s.get("runtime"),
+                                unsafe_host=s.get("unsafe_host", False))
+        ev = evaluate_on_target(ns, full, progress)
+        _print_evaluation(ev, state.goal, len(full.tasks))
+        out = self.state_dir / "evaluations" / f"{state.goal}.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(ev.to_dict(), indent=2) + "\n")
+        return ev.to_dict()
+
+    def revise(self, state: loop_.LoopState, revision_goal: str) -> tuple[str, float]:
+        s = state.settings
+        out = self.state_dir / "plans" / f"{s['name']}-r{state.round + 1}.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.unlink(missing_ok=True)  # ours: a revision that failed before writing it
+        budget = min(s["plan_budget"], state.run_budget())
+        self._main(["plan", "--repo", str(self.repo), "--state-dir", str(self.state_dir),
+                    "--base", state.plan, "--base-goal", state.goal, "--goal", revision_goal,
+                    "--out", str(out), "--budget-usd", f"{budget:.4f}", "--target", s["target"],
+                    "--suite-cmd", s["suite_cmd"], *self._sandbox(s), *self._model(s)],
+                   "revising the plan")
+        return str(out), float(json.loads(out.read_text()).get("cost_usd") or 0.0)
+
+    def amend(self, state: loop_.LoopState) -> str:
+        new_goal = f"{state.settings['name']}-r{state.round + 1}"
+        self._main(["amend", "--state-dir", str(self.state_dir), "--from-goal", state.goal,
+                    "--plan", str(state.pending), "--goal", new_goal], "amending the goal")
+        return new_goal
+
+
+@contextlib.contextmanager
+def _loop_lock(state_dir: Path):
+    """One `seam loop` per state dir at a time (its steps take the writer lock
+    themselves, so the loop must not hold it)."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    fd = os.open(state_dir / "loop.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise loop_.LoopError("another `seam loop` is running on this state dir") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def _loop_status(state: loop_.LoopState) -> None:
+    print(f"loop: round {state.round}, {state.phase}"
+          + (f": {state.reason}" if state.reason else ""))
+    print(f"  goal {state.goal}; plan {state.plan}"
+          + (f"; pending {state.pending}" if state.pending else ""))
+    print(f"  budget ${state.budget_usd:.2f} (planning ${state.planning_usd:.2f}); "
+          f"rounds cap {state.max_rounds}; " + ("AUTO" if state.auto else "approval each round"))
+    for h in state.history:
+        result = "complete" if h["complete"] else f"{h['blocking']} blocking gap(s)"
+        print(f"  round {h['round']}: {result}; passed {h['passed']}")
+
+
+def cmd_loop(args: argparse.Namespace) -> None:
+    """The build loop (doc §15.2): run, evaluate, revise, approve, repeat, until the
+    plan is complete or a stop. Start it with --plan; run it again to continue."""
+    path = args.state_dir / LOOP_FILE
+    with _loop_lock(args.state_dir):
+        if args.plan:
+            if path.exists() and loop_.LoopState.load(path).phase not in loop_.FINAL:
+                raise loop_.LoopError("a loop is in progress in this state dir: continue it "
+                                      "(`seam loop`), or end it with --stop first")
+            plan = load_plan(args.plan)
+            name = re.sub(r"[^A-Za-z0-9_.-]+", "-", args.goal or plan.goal).strip("-.")[:40] \
+                or "loop"
+            state = loop_.LoopState(
+                plan=str(Path(args.plan).resolve()), goal=args.goal or plan.goal,
+                budget_usd=args.budget_usd, max_rounds=args.max_rounds, auto=args.auto,
+                settings={"name": name, "workers": args.workers, "target": args.target,
+                          "suite_cmd": args.suite_cmd, "image": args.image,
+                          "runtime": args.runtime, "unsafe_host": args.unsafe_host,
+                          "model": args.model, "reviewer_model": args.reviewer_model,
+                          "plan_budget": args.plan_budget_usd})
+            if args.auto:
+                print(AUTO_WARNING, file=sys.stderr)
+        else:
+            state = loop_.LoopState.load(path)
+            if bool(state.settings.get("unsafe_host")) != bool(args.unsafe_host):
+                raise loop_.LoopError(
+                    "this loop was started " + ("with" if state.settings.get("unsafe_host")
+                                                else "without")
+                    + " --unsafe-host: continue it the same way")
+            if args.status:
+                return _loop_status(state)
+            if args.stop:
+                loop_.stop(state)
+                state.save(path)
+                return _loop_status(state)
+            if args.approve:
+                loop_.approve(state)
+            elif state.phase == loop_.PAUSED:
+                left = [t.id for t in CliSteps(args.repo, args.state_dir)._goal_tasks(state.goal)
+                        if t.state == State.NEEDS_HUMAN]
+                if left:
+                    return _loop_status(state)
+                loop_.resume(state)
+            elif state.phase in loop_.WAITING + loop_.FINAL:
+                return _loop_status(state)
+        state.save(path)
+        loop_.drive(state, CliSteps(args.repo, args.state_dir), save=lambda s: s.save(path))
+        _loop_status(state)
 
 
 def cmd_clarify(args: argparse.Namespace) -> None:
@@ -890,6 +1079,31 @@ def parser() -> argparse.ArgumentParser:
     unsafe_host(ev)
     ev.add_argument("--out", help="also write the evaluation as JSON here")
     ev.set_defaults(func=cmd_evaluate)
+
+    lp = sub.add_parser("loop", help="build loop: run, evaluate, revise, approve, repeat")
+    common(lp)
+    lp.add_argument("--repo", required=True, type=lambda s: Path(s).expanduser().resolve())
+    lp.add_argument("--plan", help="start a loop on this plan (else continue the current one)")
+    lp.add_argument("--goal", help="goal id to load the plan as (default: the plan's)")
+    lp.add_argument("--budget-usd", type=float, default=5.0,
+                    help="ceiling for the whole loop: every run and every revision")
+    lp.add_argument("--max-rounds", type=int, default=5, help="most plan revisions")
+    lp.add_argument("--plan-budget-usd", type=float, default=0.5, help="ceiling per revision")
+    lp.add_argument("--auto", action="store_true",
+                    help="UNMEASURED: put revised plans in without asking (escalations "
+                         "still pause)")
+    lp.add_argument("--approve", action="store_true", help="accept the pending revised plan")
+    lp.add_argument("--stop", action="store_true", help="end the loop")
+    lp.add_argument("--status", action="store_true", help="show the loop and exit")
+    lp.add_argument("--workers", type=int, default=2)
+    lp.add_argument("--target", default="main")
+    lp.add_argument("--suite-cmd", default=DEFAULT_SUITE_CMD)
+    lp.add_argument("--image", default=DEFAULT_IMAGE)
+    runtime(lp)
+    unsafe_host(lp)
+    lp.add_argument("--model")
+    lp.add_argument("--reviewer-model")
+    lp.set_defaults(func=cmd_loop)
 
     s = sub.add_parser("status", help="task states, merge queue, escalations")
     common(s)

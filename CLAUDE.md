@@ -26,7 +26,8 @@ on two cases on a real small repo:
 Success = case 1 fully autonomous, case 2 correctly escalated (caught, not merged
 broken). **Both pass with real agents (doc §8).** Next: the AI lead — an LLM planner
 behind the `Planner` interface (doc §12), measured on boltons before it plans
-unattended. Still out of scope until the lead is measured: new worker types,
+unattended. The one opt-in exception is `seam loop --auto` (doc §15.2): labelled
+unmeasured, warns at every launch, and never resolves an escalation (they pause it). Still out of scope until the lead is measured: new worker types,
 Postgres, a UI.
 
 ## Non-negotiable invariants (stop and flag if a task would violate one)
@@ -94,8 +95,8 @@ seam_merge/          the one import package (PyPI: seam-merge); every module liv
   sandbox/       container execution for worker code + test runs
   store/         task store (sqlite v1 → postgres); schema + atomic claim
   contract/      the frozen interface contract the lead owns (workers build against it)
-  cli.py         `seam`: clarify | plan | run | evaluate | status | add-goal | amend |
-                 inspect | resolve | rework | cancel
+  cli.py         `seam`: clarify | plan | run | evaluate | loop | status | add-goal |
+                 amend | inspect | resolve | rework | cancel
   mcp_server.py  `seam-mcp`: the CLI as MCP tools (stdio); limits fixed at launch
   mcp_ui.py      `seam-ui`: local page that drives a real seam-mcp child (dev tool)
 doc/
@@ -114,6 +115,7 @@ seam inspect --task <id>                    # one task's branch, diff, review no
 seam resolve|rework|rereview|cancel --task <id>  # a human's ruling on an escalation
 seam amend --from-goal <id> --plan <new.json>  # change a goal's direction
 seam evaluate --repo <clone> --plan <plan.json>  # acceptance tests on the merged tree
+seam loop --repo <clone> --plan <plan.json> # build loop; again to continue, --approve
 seam image build                            # build the sandbox image (once)
 seam proposals [--out goal.txt]             # draft a goal from workers' proposals
 seam-ui --state-dir <d> --repo <clone>      # local page to try every seam-mcp tool

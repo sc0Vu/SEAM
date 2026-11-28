@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`seam loop`**: the build loop. Each round runs the plan, evaluates it on the
+  merged tree (earlier rounds' passing acceptance tests included), revises the plan
+  from the gaps, and waits for your approval (`--approve`); `--auto` skips that wait
+  (unmeasured, warned). Escalations pause it; it stops when the plan is complete,
+  on the budget (runs and revisions), on `--max-rounds`, or when a revision makes no
+  progress. State lives in `<state-dir>/loop.json`, so `seam loop` continues where it
+  was. Not yet run with real agents.
 - **`seam evaluate`**: judges a plan on the merged target. Each merged task's
   acceptance test runs on the merged tree in the sandbox; the report lists what is
   broken (with the failure), not done (the task's state), unchecked, untested, and
