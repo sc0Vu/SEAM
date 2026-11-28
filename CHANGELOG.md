@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Loop fixes from its first real run:** an acceptance test that cannot run pauses
+  the loop for you to fix it (re-planning invented work); work that merged broken
+  stays checked in later rounds until it passes; and a plan's acceptance code must
+  be valid Python when loaded.
 - **Live job logs in seam-ui**: a running job's log (plan, run, loop, ...) streams
   over a WebSocket as it is written, then the job's final state is shown. The token
   travels as a WebSocket subprotocol and the Origin must be the page's own. The plan
@@ -12,7 +16,8 @@
   (unmeasured, warned). Escalations pause it; it stops when the plan is complete,
   on the budget (runs and revisions), on `--max-rounds`, or when a revision makes no
   progress. State lives in `<state-dir>/loop.json`, so `seam loop` continues where it
-  was. Not yet run with real agents. Also over MCP (`loop_start`, `loop`) and as a
+  was. First real loop (greeter): a hidden acceptance test caught a missing case,
+  the revision fixed it, complete in 2 rounds for ~$0.13. Also over MCP (`loop_start`, `loop`) and as a
   loop panel in seam-ui; a client can use `auto` only if the server was launched with
   `--allow-loop-auto`.
 - **`seam evaluate`**: judges a plan on the merged target. Each merged task's

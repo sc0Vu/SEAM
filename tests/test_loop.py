@@ -85,12 +85,12 @@ def test_amend_starts_the_next_round_on_the_new_plan():
     assert (s.plan, s.goal, s.round, s.phase, s.pending) == ("r2.json", "g-r2", 2, L.RUN, None)
 
 
-def test_passing_work_is_kept_and_rechecked_in_later_rounds():
+def test_merged_work_is_kept_and_rechecked_in_later_rounds():
     s = state()
     tasks = [{"key": "laps", "acceptance": {"scenario": "s", "code": "c"}},
              {"key": "hud"}, {"key": "menu", "acceptance": {"scenario": "s", "code": "m"}}]
-    L.remember_passed(s, tasks, ["laps", "hud"])
-    L.remember_passed(s, tasks, ["laps"])  # no duplicates
+    L.remember_merged(s, tasks, ["laps", "hud"])
+    L.remember_merged(s, tasks, ["laps"])  # no duplicates
     assert s.accepted == [{"key": "laps", "goal": "g",
                            "acceptance": {"scenario": "s", "code": "c"}}]
     assert L.regression_tasks(s, set()) == []  # same goal: the plan evaluates it itself
@@ -293,3 +293,42 @@ def test_cli_steps_evaluate_includes_earlier_rounds(tmp_path, monkeypatch):
     out = cli.CliSteps(tmp_path, tmp_path / "s").evaluate(s)
     assert seen["keys"] == ["hud", "laps@g"] and seen["progress"]["laps@g"].state == "merged"
     assert out["complete"] and (tmp_path / "s" / "evaluations" / "g-r2.json").exists()
+
+
+
+def test_an_acceptance_test_that_cannot_run_pauses_instead_of_replanning():
+    """Nothing showed code missing: re-planning would invent work (the first real loop
+    did exactly that). The human fixes the test, and the loop evaluates again."""
+    s = state()
+    unchecked = {"complete": False, "passed": ["shout"], "target": "t", "revision_goal": "x",
+                 "gaps": [{"task": "count", "kind": "unchecked", "detail": "invalid"}]}
+    L.after_evaluate(s, unchecked)
+    assert s.phase == L.PAUSED and "count" in s.reason and "fix them in p.json" in s.reason
+    L.resume(s)
+    assert s.phase == L.EVALUATE and s.history == []  # re-evaluated, not re-run
+    L.after_evaluate(s, ev(0))
+    assert s.phase == L.DONE
+
+
+def test_resume_after_an_escalation_runs_again():
+    s = state()
+    L.after_run(s, [4], "")
+    L.resume(s)
+    assert s.phase == L.RUN
+
+
+
+def test_work_that_merged_broken_stays_checked_until_fixed():
+    """The first real loop (2026-11-29): `count` merged broken, round 2 fixed it with a
+    new task whose test covered only part of `count`'s; `count`'s own test must still
+    run in round 2."""
+    class Remember(Steps):
+        def plan_tasks(self, s):
+            return [{"key": "count", "acceptance": {"scenario": "s", "code": "c"}},
+                    {"key": "shout", "acceptance": {"scenario": "s", "code": "x"}}]
+    broken = {"complete": False, "passed": ["shout"], "target": "t", "revision_goal": "fix",
+              "gaps": [{"task": "count", "kind": "broken", "detail": "AttributeError"}]}
+    s = L.drive(state(), Remember([broken]), lambda s: None, log=lambda m: None)
+    assert {a["key"] for a in s.accepted} == {"count", "shout"}
+    s.goal = "g-r2"
+    assert {r["key"] for r in L.regression_tasks(s, {"count_none_fix"})} == {"count@g", "shout@g"}

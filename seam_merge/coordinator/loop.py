@@ -15,8 +15,9 @@ What keeps it safe and bounded (invariants 9 and 11, the budget cap):
   blocking gaps did not go down): then the human decides, rather than the loop
   spinning on the same failure.
 
-Earlier rounds' passing acceptance tests are kept (`accepted`) and run again in every
-later evaluation, so a later round that breaks earlier work shows as `broken`.
+Every merged task's acceptance test is kept (`accepted`), passing or not, and run
+again in every later evaluation: a later round that breaks earlier work shows as
+`broken`, and work that merged broken stays a gap until a later round fixes it.
 """
 
 from __future__ import annotations
@@ -105,6 +106,15 @@ def after_evaluate(state: LoopState, evaluation: dict) -> None:
         state.phase, state.reason = DONE, "complete: every task merged and its " \
                                           "acceptance test passes on the merged tree"
         return
+    unchecked = [g["task"] for g in evaluation["gaps"] if g["kind"] == "unchecked"]
+    if unchecked:
+        # Nothing is known about these tasks: the test (a plan defect) or the sandbox
+        # failed, not the code. Re-planning would ask for code nobody showed missing.
+        state.phase, state.reason = PAUSED, (
+            f"acceptance test(s) of {unchecked} could not run: fix them in {state.plan} "
+            "(or fix the sandbox), then continue the loop to evaluate again")
+        state.history[-1]["resume"] = EVALUATE
+        return
     previous = [h for h in state.history[:-1] if not h["complete"]]
     if previous and len(blocking) >= previous[-1]["blocking"]:
         state.phase, state.reason = STOPPED, (
@@ -146,27 +156,32 @@ def after_amend(state: LoopState, new_goal: str) -> None:
 
 
 def resume(state: LoopState) -> None:
-    """Continue a paused loop (the human ruled on the escalations): run again."""
+    """Continue a paused loop: after rulings on escalations, run again; after the
+    human fixed an acceptance test that could not run, evaluate again."""
     if state.phase != PAUSED:
         raise LoopError(f"the loop is not paused: it is {state.phase!r}")
-    state.phase, state.reason = RUN, ""
+    again = state.history[-1].get("resume") if state.history else None
+    if again:
+        state.history.pop()  # that evaluation is superseded by the next one
+    state.phase, state.reason = again or RUN, ""
 
 
 def stop(state: LoopState, why: str = "stopped by the human") -> None:
     state.phase, state.reason = STOPPED, why
 
 
-def remember_passed(state: LoopState, plan_tasks: list[dict], passed: list[str]) -> None:
-    """Keep the acceptance tests of tasks that passed, to re-check in later rounds."""
+def remember_merged(state: LoopState, plan_tasks: list[dict], merged: list[str]) -> None:
+    """Keep the acceptance tests of tasks that merged (passing or broken), to check
+    again in every later round."""
     known = {(a["goal"], a["key"]) for a in state.accepted}
     for t in plan_tasks:
-        if t["key"] in passed and t.get("acceptance") and (state.goal, t["key"]) not in known:
+        if t["key"] in merged and t.get("acceptance") and (state.goal, t["key"]) not in known:
             state.accepted.append({"key": t["key"], "goal": state.goal,
                                    "acceptance": t["acceptance"]})
 
 
 def regression_tasks(state: LoopState, current_keys: set[str]) -> list[dict]:
-    """Earlier rounds' passing tasks, as tasks to evaluate again (keyed `key@goal`),
+    """Earlier rounds' merged tasks, as tasks to evaluate again (keyed `key@goal`),
     excluding any the current plan still has (it evaluates those itself)."""
     return [{"key": f"{a['key']}@{a['goal']}", "type": "backend", "description": "regression",
              "file_scope": ["-"], "acceptance": a["acceptance"]}
@@ -204,7 +219,9 @@ def drive(state: LoopState, steps: LoopSteps, save: Callable[[LoopState], None],
             after_run(state, escalated, stopped)
         elif state.phase == EVALUATE:
             evaluation = steps.evaluate(state)
-            remember_passed(state, steps.plan_tasks(state), evaluation.get("passed", []))
+            broken = [g["task"] for g in evaluation["gaps"] if g["kind"] == "broken"]
+            remember_merged(state, steps.plan_tasks(state),
+                            list(evaluation.get("passed", [])) + broken)
             after_evaluate(state, evaluation)
         elif state.phase == REVISE:
             path, cost = steps.revise(state, state.history[-1]["revision_goal"])

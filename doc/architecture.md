@@ -1395,7 +1395,23 @@ warns at launch; escalations still pause it. Sandbox flags are fixed when the lo
 starts, and continuing it with a different `--unsafe-host` is refused. Tests cover
 every decision, the driver over scripted steps (approval, auto, escalation pause,
 no-progress stop, a failing step leaving its phase to retry) and the commands each
-step builds; no loop has been run with real agents yet.
+step builds.
+
+*First real loop (2026-11-29, `--unsafe-host`, greeter case 1 plus acceptance tests,
+one of which checks something the task description leaves out: `count_words(None)
+== 0`).* Round 1: both tasks merged ($0.06); the evaluator ran the hidden test and
+reported `count` broken (`AttributeError: 'NoneType' object has no attribute
+'split'`); the revision ($0.03) planned exactly one task, `count_none_fix`, with its
+own acceptance test. Approved; round 2 merged it and evaluated complete, re-checking
+`shout` from round 1. About $0.13 in all. Two loop defects it exposed, both fixed:
+(1) an earlier attempt's plan had an acceptance test that was not valid Python; the
+evaluator called it unchecked, but the loop sent that to the planner, which, asked
+for work nobody had shown missing, invented a requirement (and said so). Unchecked
+gaps now pause the loop for the human to fix the test, and the loop then evaluates
+again; and a plan's acceptance code must parse when it is loaded. (2) Round 2 did not
+re-run `count`'s own test, because only passing tests were carried forward; every
+merged task's test is now carried, passing or not (re-evaluated on the finished
+repo: `count` passes). One loop, one small repo: not a measurement.
 
 MCP: `loop_start` (a saved plan; budget capped by the server's limit) and `loop`
 (`status`, `continue`, `approve`, `stop`); the running steps are background jobs.
