@@ -376,12 +376,15 @@ def test_list_jobs_says_what_each_job_is_and_how_it_ended(cfg, fake_jobs, monkey
     text, failed = call(cfg, "list_jobs")
     assert not failed
     lines = text.splitlines()
-    assert [ln.split()[0] for ln in lines] == [run_job, rev_job, plan_job]  # newest first
+    assert [ln.split()[0] for ln in lines if not ln.startswith(" ")] == \
+        [run_job, rev_job, plan_job]  # newest first
     assert "running" in lines[0] and "run c1 on repo, cap $1.00" in lines[0]
     assert "finished" in lines[1] and "plan c1 (revision in place)" in lines[1]
     assert "FAILED exit 1" in lines[2] and lines[2].endswith("plan d1")
+    assert lines[3] == "    error: boom"  # the failed job's reason, on its own line
     assert call(cfg, "job")[0] == text  # `job` without an id lists the same
-    assert call(cfg, "job", job=plan_job)[0].startswith(f"job {plan_job}: finished, exit 1")
+    assert call(cfg, "job", job=plan_job)[0].startswith(
+        f"job {plan_job}: finished, exit 1\nerror: boom\n")
 
 
 RACING = {"decisions": [
@@ -484,3 +487,16 @@ def test_stack_is_passed_to_clarify_and_draft_plan_jobs(cfg, fake_jobs):
     call(cfg, "draft_plan", goal="g", name="p2", budget_usd=1, stack="  ")
     assert "--stack" not in fake_jobs[2]
     assert call(cfg, "draft_plan", goal="g", name="p3", budget_usd=1, stack=["x"])[1]
+
+
+@pytest.mark.parametrize("log, code, why", [
+    ("planning...\nseam: PreflightError: docker not reachable: is it running?\n", 1,
+     "seam: PreflightError: docker not reachable: is it running?"),
+    ("seam: BaselineFailed: the full suite fails\n--- suite output ---\nE  boom\n", 1,
+     "seam: BaselineFailed: the full suite fails\n--- suite output ---\nE  boom"),
+    ("Traceback (most recent call last):\n  File x\nKeyError: 'tasks'\n", 1, "KeyError: 'tasks'"),
+    ("", -9, "killed by signal 9"),
+])
+def test_a_failed_jobs_error_is_found_in_its_log(log, code, why):
+    text = f"{M.JOB_HEADER}plan p\n{log}\n[seam-mcp] exit {code}\n"
+    assert M._job_error(text, code) == why

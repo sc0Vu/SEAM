@@ -1101,7 +1101,9 @@ running and image present, or UNSAFE host; which credential variable is set, by 
 only; state dir, repos, budget cap), `status`, `inspect`, `list_plans`, `show_plan`, `list_jobs` and `job` read
 only. Each job's log starts with `[seam-mcp] job: <label>` (e.g. `plan test3
 (revision in place)`, `run c1 on repo, cap $1.00`); `list_jobs` shows it with the
-job's state, newest first. A job id is its start second, made unique with a `-n`
+job's state, newest first, and under a failed job its error: the CLI's own
+`seam: <Error>: <message>` line, else the log's last line (an uncaught exception),
+else the signal that killed it. `job` shows that error in full above the log. A job id is its start second, made unique with a `-n`
 suffix, and its log file is reserved atomically. `resolve`, `rework`,
 `rereview`,
 `cancel` and `amend` (with a saved plan) call `cli.main`, so they take the writer lock (§5) and obey the same

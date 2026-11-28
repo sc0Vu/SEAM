@@ -518,6 +518,23 @@ def _job_state(text: str) -> tuple[str, int | None]:
     return ("finished" if code == 0 else f"FAILED exit {code}"), code
 
 
+_SEAM_ERROR = re.compile(r"^seam: \w+: ", re.M)
+
+
+def _job_error(text: str, code: int) -> str:
+    """Why a failed job failed, from its log: the CLI's own `seam: <Error>: <message>`
+    (to the end of the log, as some messages carry output after them), else the last
+    line before the exit marker (an uncaught exception's last line), else the code."""
+    body = _JOB_EXIT.sub("", text).rstrip()
+    found = list(_SEAM_ERROR.finditer(body))
+    if found:
+        return body[found[-1].start():].strip()
+    lines = [ln for ln in body.splitlines() if ln.strip() and not ln.startswith(JOB_HEADER)]
+    if lines:
+        return lines[-1].strip()
+    return f"killed by signal {-code}" if code < 0 else f"exit {code}, no output"
+
+
 def _job_order(path: Path) -> tuple[str, int]:
     """Start order from the id (`<kind>-<YYYYmmdd-HHMMSS>[-n]`), across kinds."""
     m = _JOB_ID.search(path.stem)
@@ -533,9 +550,11 @@ def list_jobs(cfg: Config, args: dict) -> str:
         text = path.read_text(errors="replace")
         first = text.split("\n", 1)[0]
         label = first[len(JOB_HEADER):] if first.startswith(JOB_HEADER) else "(no label)"
-        state, _ = _job_state(text)
+        state, code = _job_state(text)
         last = time.strftime("%m-%d %H:%M", time.localtime(path.stat().st_mtime))
         lines.append(f"{path.stem:<28} {state:<14} last output {last}  {label}")
+        if code:
+            lines.append(f"    error: {_job_error(text, code).splitlines()[0][:200]}")
     more = len(logs) - LIST_JOBS_MAX
     if more > 0:
         lines.append(f"... and {more} older job(s)")
@@ -557,7 +576,8 @@ def job(cfg: Config, args: dict) -> str:
         state = f"finished, exit {code}"
     else:
         state = "running (no exit recorded yet)"
-    return f"job {path.stem}: {state}\n\n" + text[-6000:]
+    error = f"error: {_job_error(text, code)}\n\n" if code else ""
+    return f"job {path.stem}: {state}\n{error}\n" + text[-6000:]
 
 
 TASK = {"task": {"type": "integer", "minimum": 1, "description": "task id"}}
@@ -654,7 +674,8 @@ TOOLS = [
           "required": ["budget_usd"]}, run),
     Tool("list_jobs", "List background jobs (clarify, draft_plan, run), newest first: id, "
          "state (running, finished, FAILED exit N), time of last output, and what the "
-         "job is.", {"properties": {}}, list_jobs, read_only=True),
+         "job is; a failed job's error follows on its own line.",
+         {"properties": {}}, list_jobs, read_only=True),
     Tool("job", "A background job's status and log tail; without `job`, list jobs.",
          {"properties": {"job": {"type": "string"}}}, job, read_only=True),
 ]

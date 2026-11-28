@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Failed jobs say why**: `list_jobs` adds each failed job's error (e.g.
+  `seam: PreflightError: docker not reachable ...`), `job` shows it in full above the
+  log, and seam-ui shows both in red.
 - **Fix:** planning a new project (an empty repository) no longer flags "unprobed
   claims": with no existing code, every flagged sentence was about new behavior.
 - **`--stack`** on `clarify` and `plan` (and MCP/seam-ui): fix the target's
