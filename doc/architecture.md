@@ -1340,8 +1340,12 @@ plan_k ─▶ run ─▶ escalation? ─yes─▶ PAUSE for a human ruling (§3)
   `untested` (merged with no acceptance test) and `proposal` (a worker's set-aside
   work, its own words). Complete = no broken, not-done or unchecked gap.
   `revision_goal` turns the gaps into the planner's next instruction (passing work
-  left out, proposals marked unverified); `--out` writes it all as JSON. Not built
-  yet: the model-based judgment below.
+  left out, proposals marked unverified); `--out` writes it all as JSON. MCP
+  `evaluate` runs it as a background job (report in the log and in
+  `<state-dir>/evaluations/<plan>.json`); seam-ui's plan editor has "Evaluate on
+  target". Checked end to end (2026-11-29): the planner-written acceptance test of
+  the greeter plan passed on a merged `main` and the plan reported complete. Not
+  built yet: the model-based judgment below.
 
   A fresh-context evaluator, not the lead or any worker, checks the
   merged tree against the spec. It runs every merged task's acceptance scenario in

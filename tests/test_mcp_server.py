@@ -85,7 +85,7 @@ def test_tools_are_listed_with_schemas_and_hints(cfg):
     assert set(by) == {"environment", "status", "inspect", "resolve", "rework", "rereview",
                        "cancel", "amend",
                        "draft_plan", "list_plans", "list_jobs", "clarify",
-                       "show_decisions", "answer_decisions",
+                       "show_decisions", "answer_decisions", "evaluate",
                        "save_plan", "show_plan", "run", "job"}
     assert by["status"]["annotations"]["readOnlyHint"] is True
     assert by["list_plans"]["annotations"]["readOnlyHint"] is True
@@ -500,3 +500,16 @@ def test_stack_is_passed_to_clarify_and_draft_plan_jobs(cfg, fake_jobs):
 def test_a_failed_jobs_error_is_found_in_its_log(log, code, why):
     text = f"{M.JOB_HEADER}plan p\n{log}\n[seam-mcp] exit {code}\n"
     assert M._job_error(text, code) == why
+
+
+def test_evaluate_starts_a_job_on_a_saved_plan(cfg, fake_jobs):
+    assert call(cfg, "evaluate", plan="missing")[1]
+    call(cfg, "save_plan", name="c1", plan=json.loads((EXAMPLES / "case1.json").read_text()))
+    text, failed = call(cfg, "evaluate", plan="c1", goal="v1")
+    assert not failed and "no model calls" in text
+    argv = fake_jobs[0]
+    flags = dict(zip(argv[2::2], argv[3::2], strict=False))
+    assert argv[1] == "evaluate" and flags["--plan"] == str(cfg.plans / "c1.json")
+    assert flags["--out"] == str(cfg.state_dir / "evaluations" / "c1.json")
+    assert flags["--goal"] == "v1" and flags["--repo"] == str(cfg.repos[0])
+    assert "evaluate c1" in (cfg.jobs / f"{text.split()[2][:-1]}.log").read_text()

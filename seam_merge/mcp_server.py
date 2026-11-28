@@ -12,8 +12,8 @@ cannot point SEAM at other paths or start an uncapped run.
 Tools: environment, status, inspect, the human rulings (resolve, rework, rereview, cancel), clarify
 (clarify, show_decisions, answer_decisions), plans (draft, list, save, show), amend
 (change a goal's direction), run, and the background jobs (list_jobs, and job for one
-job's log). `run`, `clarify` and `draft_plan` start `seam` (the CLI) as a background
-process and return at once; `run` takes the state dir's writer lock
+job's log), and evaluate. `run`, `clarify`, `draft_plan` and `evaluate` start `seam`
+(the CLI) as a background process and return at once; `run` takes the state dir's writer lock
 itself, so this server never writes task state concurrently with it (the single-writer
 condition for sqlite). Everything else goes through `cli.main`, so it gets the same
 checks, locking, and messages as the command line.
@@ -373,6 +373,28 @@ STACK = {"stack": {"type": "string", "description": "the target's fixed environm
                    "versions, e.g. 'Python 3.12; pygame 2.6' (optional)"}}
 
 
+def evaluate(cfg: Config, args: dict) -> str:
+    """Start `seam evaluate` on a saved plan; the report goes to the job log and to
+    `<state-dir>/evaluations/<plan>.json`. Runs tests in the sandbox; no model calls."""
+    repo, plan = _repo(cfg, args), _name(args, "plan")
+    path = _plan_path(cfg, plan)
+    if not path.exists():
+        raise ToolError(f"no saved plan {plan!r}")
+    out = cfg.state_dir / "evaluations" / f"{plan}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    argv = ["evaluate", "--state-dir", str(cfg.state_dir), "--repo", str(repo),
+            "--plan", str(path), "--target", _target(args), "--out", str(out),
+            *cfg.sandbox_args()]
+    goal = args.get("goal")
+    if goal is not None:
+        if not isinstance(goal, str) or not goal.strip():
+            raise ToolError("goal must be the goal id the plan was loaded as")
+        argv += ["--goal", goal]
+    job = _start_job(cfg, "evaluate", argv, f"evaluate {plan}")
+    return (f"started job {job}: evaluating plan {plan!r} on {_target(args)} (acceptance "
+            "tests on the merged tree; no model calls). Poll `job` for the report.")
+
+
 def _decisions_path(cfg: Config, name: str) -> Path:
     return cfg.decisions / f"{name}.json"
 
@@ -645,6 +667,15 @@ TOOLS = [
                                   "description": "a saved plan to revise (optional)"},
                          **STACK, **BUDGET, **TARGET},
           "required": ["name", "budget_usd"]}, draft_plan),
+    Tool("evaluate", "Judge a saved plan on the merged target (background job; runs "
+         "tests in the sandbox, no model calls): each merged task's acceptance test, and "
+         "the gaps: broken, not done, unchecked, untested, workers' proposals; whether "
+         "the plan is complete, and the next revision goal.",
+         {"properties": {**REPO, "plan": {"type": "string", "description": "saved plan name"},
+                         "goal": {"type": "string",
+                                  "description": "goal id it was loaded as (default: "
+                                                 "the plan's)"}, **TARGET},
+          "required": ["plan"]}, evaluate),
     Tool("amend", "Change direction: replace goal `from_goal` with a saved plan. "
          "Cancels the old goal's unstarted tasks (and, with cancel_in_flight, its started "
          "ones); merged work stays. The old goal's spend counts toward the new budget.",
@@ -672,7 +703,8 @@ TOOLS = [
                          "suite_cmd": {"type": "string",
                                        "description": "the FULL test suite command"}},
           "required": ["budget_usd"]}, run),
-    Tool("list_jobs", "List background jobs (clarify, draft_plan, run), newest first: id, "
+    Tool("list_jobs", "List background jobs (clarify, draft_plan, run, evaluate), newest "
+         "first: id, "
          "state (running, finished, FAILED exit N), time of last output, and what the "
          "job is; a failed job's error follows on its own line.",
          {"properties": {}}, list_jobs, read_only=True),

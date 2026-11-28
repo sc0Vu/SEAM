@@ -103,7 +103,7 @@ const GROUPS = [
   ["Observe", ["status", "list_jobs", "job", "inspect", "environment"]],
   ["Plan", ["list_plans", "clarify", "show_decisions", "answer_decisions", "draft_plan", "show_plan",
             "save_plan"]],
-  ["Execute", ["run", "amend"]],
+  ["Execute", ["run", "evaluate", "amend"]],
   ["Rulings", ["resolve", "rework", "rereview", "cancel"]],
 ];
 const SPENDS = new Set(["draft_plan", "run", "clarify"]);
@@ -354,13 +354,20 @@ function planEditor(planName, text, extra) {
   const save = el("button", { className: "primary", textContent: "Validate & save as" });
   const runBtn = el("button", { className: "secondary", textContent: "Run this plan…",
                                 onclick: () => select("run", { plan: as.value }) });
+  const evalBtn = el("button", { className: "secondary", textContent: "Evaluate on target",
+    onclick: async () => {
+      const res = await call("evaluate", { plan: as.value });
+      const job = /started job (\S+?):/.exec(res.text);
+      if (res.isError || !job) { show("evaluate", { plan: as.value }, res); return; }
+      watchJob(job[1]);
+    } });
   save.onclick = async () => {
     save.disabled = true;
     try { show("save_plan", { name: as.value }, await call("save_plan", { name: as.value, plan: area.value })); }
     finally { save.disabled = false; }
   };
   extra.append(el("h3", { textContent: "Review / edit plan", style: "margin:14px 0 6px" }), area,
-               el("div", { className: "row", style: "margin-top:8px" }, [as, save, runBtn]));
+               el("div", { className: "row", style: "margin-top:8px" }, [as, save, runBtn, evalBtn]));
   as.style.width = "200px";
   reviseBox(area, as, extra);
 }
