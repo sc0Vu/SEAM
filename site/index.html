@@ -76,6 +76,11 @@ th { color: var(--muted); font-weight: 600; font-size: 0.85em; text-transform: u
 .pill { display: inline-block; font-size: 0.8em; padding: 1px 8px; border-radius: 999px; font-weight: 600; white-space: nowrap; }
 .pill.ok { background: var(--ok-soft); color: var(--ok); }
 .pill.warn { background: var(--warn-soft); color: var(--warn); }
+.shots { display: grid; gap: 26px; margin-top: 20px; }
+.shots figure { margin: 0; }
+.shots img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; }
+.shots figcaption { color: var(--muted); font-size: 0.93em; margin-top: 8px; }
+.shots figcaption b { color: var(--fg); }
 .caveats { background: var(--warn-soft); border-radius: 10px; padding: 14px 18px; margin-top: 18px; }
 .caveats h3 { margin: 0 0 6px; font-size: 1rem; color: var(--warn); }
 .caveats ul { margin: 0; padding-left: 20px; }
@@ -97,6 +102,7 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
     <nav>
       <a class="opt" href="#how">How it works</a>
       <a class="opt" href="#drive">Drive it</a>
+      <a class="opt" href="#console">Console</a>
       <a class="opt" href="#results">Results</a>
       <a href="#start">Get started</a>
       <a href="https://github.com/sc0Vu/SEAM">GitHub</a>
@@ -158,9 +164,31 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
     <div class="grid">
       <div class="card"><h3>The <code>seam</code> CLI</h3><p>Plan, run, watch and rule from a terminal: <code>plan</code>, <code>run</code>, <code>status</code>, <code>inspect</code>, <code>resolve</code>, <code>rework</code>, <code>cancel</code>, <code>amend</code>.</p></div>
       <div class="card"><h3>From your coding agent (MCP)</h3><p><code>seam-mcp</code> exposes the same commands as MCP tools for Claude Code or Claude Desktop. The repos it may touch and the most one call may spend are fixed at launch, not by the client.</p></div>
-      <div class="card"><h3>A local console (<code>seam-ui</code>)</h3><p>A page on 127.0.0.1 that drives a real <code>seam-mcp</code>: draft a plan, edit it or have Claude revise it in place, run it, watch the job, and rule on escalated tasks.</p></div>
+      <div class="card"><h3>A local console (<code>seam-ui</code>)</h3><p>A page on 127.0.0.1 that drives a real <code>seam-mcp</code>: draft a plan, edit it or have Claude revise it in place, run it, watch the job, and rule on escalated tasks. <a href="#console">See it below.</a></p></div>
     </div>
     <p style="margin-top:16px;color:var(--muted)">A plan never runs by itself: the planner only writes it, and nothing happens until you start <code>run</code> on it.</p>
+  </div>
+</section>
+
+<section id="console">
+  <div class="wrap">
+    <h2>The local console</h2>
+    <p><code>seam-ui</code> starts a real <code>seam-mcp</code> and drives it from a page on
+    127.0.0.1: every tool as a form, plus the views below. It listens on loopback only and
+    needs the token in the URL it prints.</p>
+<pre><code>seam-ui --state-dir ~/seam-state --repo ~/my-clone --max-budget-usd 3</code></pre>
+    <p style="color:var(--muted)">A real session (November 2026): the goal "make a car racing
+    game" on an empty repository, with Python 3.12, pygame 2.6 and desktop fixed as the
+    stack. Clarifying cost $0.02 and planning $0.11. The status and inspect views are from a
+    real run of the escalation case. The home directory is shortened to <code>~</code>.</p>
+    <div class="shots">
+      <figure><a href="img/console-1-clarify.png"><img src="img/console-1-clarify.png" width="1200" height="640" loading="lazy" alt="SEAM console: clarify first"></a><figcaption><b>Clarify first.</b> Give the goal and the stack you have already fixed. The planner reads the repository and asks only what is left open. Tools marked <code>$</code> spend money, capped by <code>budget_usd</code> and the server's launch limit.</figcaption></figure>
+      <figure><a href="img/console-2-decisions.png"><img src="img/console-2-decisions.png" width="1200" height="1150" loading="lazy" alt="SEAM console: answer the decisions"></a><figcaption><b>Answer the decisions.</b> Each comes with options, a recommended default and the reason for it. Pick one or write your own; anything you leave unanswered takes the default, and the plan says so.</figcaption></figure>
+      <figure><a href="img/console-3-plan.png"><img src="img/console-3-plan.png" width="1200" height="1250" loading="lazy" alt="SEAM console: review the drafted plan"></a><figcaption><b>Review the drafted plan.</b> Tasks with their files and order, the decisions they were planned to, and the planner's notes. Here it noticed that two of the answers conflicted and said which one it followed. Edit the JSON, or have Claude revise it in place; nothing runs until you start <code>run</code>.</figcaption></figure>
+      <figure><a href="img/console-4-jobs.png"><img src="img/console-4-jobs.png" width="1200" height="600" loading="lazy" alt="SEAM console: background jobs"></a><figcaption><b>Background jobs.</b> What each job is and how it ended, with a button to open the plan or the decisions it produced.</figcaption></figure>
+      <figure><a href="img/console-5-status.png"><img src="img/console-5-status.png" width="1200" height="820" loading="lazy" alt="SEAM console: status"></a><figcaption><b>Status.</b> One task merged, one escalated: the full suite on the merged tree failed with no textual conflict, a semantic conflict between two tasks.</figcaption></figure>
+      <figure><a href="img/console-6-inspect.png"><img src="img/console-6-inspect.png" width="1200" height="1071" loading="lazy" alt="SEAM console: inspect and rule"></a><figcaption><b>Inspect and rule.</b> The failing suite output and the rulings. A human decides; SEAM never resolves an escalation by itself.</figcaption></figure>
+    </div>
   </div>
 </section>
 
