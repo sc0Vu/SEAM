@@ -331,10 +331,16 @@ function planSummary(text) {
   let plan;
   try { plan = JSON.parse(text); } catch { return text; }
   const lines = [`goal: ${plan.goal}   ${(plan.tasks || []).length} task(s)`];
+  const acc = Object.fromEntries((plan.acceptance_check || []).map((r) => [r.task, r.outcome]));
   for (const t of plan.tasks || []) {
     const after = (t.blocked_by || []).length ? `   after ${t.blocked_by.join(", ")}` : "";
     lines.push(`- ${t.key}: ${(t.file_scope || []).join(", ")}${after}`);
+    if (t.acceptance) {
+      const state = acc[t.key] && acc[t.key] !== "fails today" ? `  [${acc[t.key].toUpperCase()}]` : "";
+      lines.push(`    accepts when: ${t.acceptance.scenario}${state}`);
+    }
   }
+  if (plan.spec) lines.push(`spec: ${plan.spec.split("\n").length} lines (in the plan JSON below)`);
   if ((plan.stack || []).length) lines.push(`stack: ${plan.stack.join("; ")}`);
   for (const d of plan.decisions || []) lines.push(`decided: ${d.question} ${d.chosen}${d.answered ? "" : " (default)"}`);
   if (plan.planner_notes) lines.push("", `planner notes: ${plan.planner_notes}`);

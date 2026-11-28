@@ -24,6 +24,7 @@ from pathlib import Path
 from seam_merge.sandbox.base import Sandbox
 
 CLAIMS_DIR = "seam_claims"
+ACCEPTANCE_DIR = "seam_acceptance"
 _REPORT = ".claims-junit.xml"
 # Words that mark a statement about how the code behaves today. The planner is told
 # to probe each one (planners/claude_code.py); `unprobed_claims` flags the misses.
@@ -86,6 +87,37 @@ def check_claims(tasks: list[dict], snapshot: Path, sandbox: Sandbox,
     sandbox; one result per probe, in plan order."""
     probes = [(t["key"], p["name"], p["code"]) for t in tasks
               for p in t.get("claim_probes", [])]
+    return run_probes(probes, snapshot, sandbox, CLAIMS_DIR, timeout)
+
+
+@dataclass(frozen=True)
+class AcceptanceResult:
+    """A task's acceptance test on the ORIGINAL code, before any work. It should
+    fail there (`fails today`): it checks behavior the task adds. `passes already`
+    means it tests nothing new; `invalid` (not Python) and `not run` as for claims."""
+
+    task: str
+    outcome: str
+    detail: str = ""
+
+
+def check_acceptance(tasks: list[dict], snapshot: Path, sandbox: Sandbox,
+                     timeout: float = 300) -> list[AcceptanceResult]:
+    """Run each task's `acceptance` test on `snapshot` (the original code) in the
+    sandbox. A test that already passes cannot tell whether the task did its job,
+    so the human hears about it at the plan checkpoint (doc §15.1)."""
+    probes = [(t["key"], "acceptance", t["acceptance"]["code"]) for t in tasks
+              if t.get("acceptance")]
+    names = {"holds": "passes already", "false": "fails today"}
+    return [AcceptanceResult(r.task, names.get(r.outcome, r.outcome), r.detail)
+            for r in run_probes(probes, snapshot, sandbox, ACCEPTANCE_DIR, timeout)]
+
+
+def run_probes(probes: list[tuple[str, str, str]], snapshot: Path, sandbox: Sandbox,
+               directory: str, timeout: float = 300) -> list[ClaimResult]:
+    """Write each `(task, name, code)` pytest file into `snapshot/directory` and run
+    them all in one sandboxed pytest; one result per probe, in order. The code is
+    agent-written: parsed on the host, never executed there (invariant 10)."""
     results: dict[str, ClaimResult] = {}
     runnable: dict[str, tuple[str, str]] = {}
     for key, name, code in probes:
@@ -96,13 +128,14 @@ def check_claims(tasks: list[dict], snapshot: Path, sandbox: Sandbox,
             results[mod] = ClaimResult(key, name, "invalid", f"not valid Python: {e.msg}")
             continue
         runnable[mod] = (key, name)
-        (snapshot / CLAIMS_DIR).mkdir(exist_ok=True)
-        (snapshot / CLAIMS_DIR / f"{mod}.py").write_text(code)
+        (snapshot / directory).mkdir(exist_ok=True)
+        (snapshot / directory / f"{mod}.py").write_text(code)
     if runnable:
+        (snapshot / _REPORT).unlink(missing_ok=True)
         run = sandbox.run(f"python -m pytest -q -p no:cacheprovider --junitxml={_REPORT} "
-                          f"{CLAIMS_DIR}", snapshot, timeout)
+                          f"{directory}", snapshot, timeout)
         report = snapshot / _REPORT
-        failed = _failed_modules(report.read_text()) if report.exists() else None
+        failed = _failed_modules(report.read_text(), directory) if report.exists() else None
         for mod, (key, name) in runnable.items():
             if failed is None:
                 why = "timed out" if run.timed_out else f"exit {run.exit_code}"
@@ -114,13 +147,13 @@ def check_claims(tasks: list[dict], snapshot: Path, sandbox: Sandbox,
     return [results[_module(k, n)] for k, n, _ in probes]
 
 
-def _failed_modules(junit: str) -> dict[str, str]:
+def _failed_modules(junit: str, directory: str = CLAIMS_DIR) -> dict[str, str]:
     """`probe module -> first failure message` from pytest's JUnit report. A module
     that failed to import has no per-test cases, only one error entry naming it."""
     failed: dict[str, str] = {}
     for case in ET.fromstring(junit).iter("testcase"):
         where = f"{case.get('classname', '')}.{case.get('name', '')}"
-        match = re.search(r"\b(test_\w+__\w+)\b", where.replace(f"{CLAIMS_DIR}.", " "))
+        match = re.search(r"\b(test_\w+__\w+)\b", where.replace(f"{directory}.", " "))
         bad = [c for c in case if c.tag in ("failure", "error")]
         if match and bad:
             failed.setdefault(match.group(1), (bad[0].get("message") or "failed")[:300])

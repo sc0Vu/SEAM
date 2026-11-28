@@ -53,13 +53,18 @@ PLAN_SCHEMA = {
                         "type": "object",
                         "properties": {"name": {"type": "string"}, "code": {"type": "string"}},
                         "required": ["name", "code"]}},
+                    "acceptance": {"type": "object", "properties": {
+                        "scenario": {"type": "string"}, "code": {"type": "string"}},
+                        "required": ["scenario", "code"]},
                 },
                 "required": ["key", "type", "description", "spec_ref", "file_scope",
-                             "blocked_by", "test_cmd", "may_change_tests", "claim_probes"],
+                             "blocked_by", "test_cmd", "may_change_tests", "claim_probes",
+                             "acceptance"],
             },
         },
+        "spec": {"type": "string"},
     },
-    "required": ["goal", "notes", "tasks"],
+    "required": ["goal", "notes", "spec", "tasks"],
 }
 
 _PROMPT = """\
@@ -103,11 +108,23 @@ Rules:
   the claim is false. Keep each to one claim. Words like {claim_words} in spec_ref
   are claims: probe each one.
   Leave it empty only when spec_ref says nothing about how the code behaves today.
+- acceptance: how to tell, from outside, that the task works once it and the tasks
+  it is blocked_by have merged. `scenario`: one or two sentences of observable
+  behavior with a pass condition (e.g. "driving with throttle held for 600 frames
+  completes a lap; the lap counter reads 1"). `code`: one self-contained pytest file
+  checking that scenario through the interfaces in `spec` only (never private
+  helpers), offline and headless, run from the repository root. It must FAIL on
+  today's code (it checks what the task adds); it is checked on today's code before
+  work starts, and the worker never sees it, so it cannot be written to pass it.
 - Do not split work that does not genuinely divide: one indivisible feature is one
   task. Fewer, well-scoped tasks beat many tiny ones.
 - key: short snake_case, unique. type: "backend" unless clearly another kind.
 - goal: a short slug naming the goal. notes: your rationale, any overlapping scopes,
   and risks you see (e.g. code that other modules import).
+- spec: the product spec in markdown, for the human and for whoever checks the
+  result: what it does from the user's side, the shared interfaces every task builds
+  to (exact signatures and behavior), and non-goals. Keep each task's spec_ref
+  consistent with it.
 """
 
 
@@ -189,7 +206,8 @@ class ClaudeCodePlanner:
     def command(self, goal: str, base: Plan | None = None, merged: list[dict] = ()) -> str:
         base_section = ""
         if base is not None:
-            text = json.dumps({"goal": base.goal, "tasks": base.tasks}, indent=1)
+            text = json.dumps({"goal": base.goal, "spec": base.spec, "tasks": base.tasks},
+                              indent=1)
             done = json.dumps([{"key": t["key"], "description": t["description"]}
                                for t in merged], indent=1) if merged else ""
             if len(text) + len(done) > MAX_BASE_CHARS:
@@ -221,7 +239,8 @@ class ClaudeCodePlanner:
             raise PlannerFailed(f"no plan from planner: {data.get('result')!r}", cost)
         notes = str(draft.get("notes", ""))
         try:
-            plan = plan_from_dict({"goal": draft.get("goal"), "tasks": draft.get("tasks")})
+            plan = plan_from_dict({"goal": draft.get("goal"), "tasks": draft.get("tasks"),
+                                   "spec": draft.get("spec") or ""})
         except PlanError as e:
             raise PlannerFailed(f"planner produced an invalid plan: {e}", cost) from e
         return PlanDraft(plan=plan, notes=notes, cost_usd=cost, usage=usage_from_result(data))
@@ -234,7 +253,10 @@ def plan_to_json(draft: PlanDraft, goal_text: str, decisions: list[dict] | None 
     the plan checks (each a list of findings, e.g. `claim_check`, `unprobed_claims`,
     `test_cmd_gaps`) kept alongside for the human who reviews it."""
     out = {"goal": draft.plan.goal, "goal_text": goal_text,
-           "planner_notes": draft.notes, "tasks": draft.plan.tasks}
+           "planner_notes": draft.notes}
+    if draft.plan.spec:
+        out["spec"] = draft.plan.spec
+    out["tasks"] = draft.plan.tasks
     if decisions:
         out["decisions"] = decisions
     if stack:

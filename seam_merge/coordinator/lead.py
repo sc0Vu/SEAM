@@ -52,6 +52,7 @@ def goal_budget(store: TaskStore, limit_usd: float, goal_ids: Iterable[str]) -> 
 class Plan:
     goal: str
     tasks: list[dict]
+    spec: str = ""  # the product spec the tasks build to (doc §15.1); may be empty
 
 
 def load_plan(path: str | Path) -> Plan:
@@ -95,7 +96,17 @@ def plan_from_dict(data: object) -> Plan:
                 for n, p in zip(names, probes, strict=True)) or len(set(names)) != len(names):
             raise PlanError(f"task {t['key']!r}: claim_probes must be a list of "
                             "{name, code} with unique names")
-    return Plan(goal=goal, tasks=_topological(tasks))
+        acc = t.get("acceptance")
+        if acc is not None and not (
+                isinstance(acc, dict) and isinstance(acc.get("scenario"), str)
+                and acc["scenario"].strip() and isinstance(acc.get("code"), str)
+                and acc["code"].strip()):
+            raise PlanError(f"task {t['key']!r}: acceptance must be {{scenario, code}}: "
+                            "a scenario in prose and a pytest file checking it")
+    spec = data.get("spec") or ""
+    if not isinstance(spec, str):
+        raise PlanError("spec must be text (markdown)")
+    return Plan(goal=goal, tasks=_topological(tasks), spec=spec)
 
 
 def _topological(tasks: list[dict]) -> list[dict]:

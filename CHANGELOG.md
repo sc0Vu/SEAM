@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Spec and acceptance tests in plans**: the planner writes a `spec` (what it does,
+  the shared interfaces, non-goals) and, per task, an `acceptance` scenario with a
+  pytest file checking it. `seam plan` runs each acceptance test on today's code,
+  where it must fail; one that already passes is flagged. Workers never see them.
 - **Failed jobs say why**: `list_jobs` adds each failed job's error (e.g.
   `seam: PreflightError: docker not reachable ...`), `job` shows it in full above the
   log, and seam-ui shows both in red.

@@ -1202,7 +1202,7 @@ picks the placeholder credential over a keychain login on macOS is unverified.
 invariant (§9, Container engines).
 
 
-## 15. Spec-first planning and the build loop (designed; step 1, clarify, built)
+## 15. Spec-first planning and the build loop (designed; steps 1–3 of 15.1 built)
 
 **Constraints served:** invariant 7 (the lead owns the contract, and the contract
 is where SEAM's real-code failures came from, §12 replay), invariant 9 (escalations
@@ -1274,6 +1274,23 @@ goal ─▶ CLARIFY ─▶ SPEC (elephant) ─▶ PLAN ─▶ GOLDFISH REVIEW �
    check on the merged tree (e.g. "start the game headless, drive 600 frames with
    throttle held: lap counter reaches 1, no exception"). `test_cmd` stays the task's
    own tests. Acceptance is the evaluator's check, not the worker's.
+
+   *Built* (2026-11-29): the planner returns `spec` (markdown, required by its
+   schema) and per task `acceptance: {scenario, code}`, where `code` is one
+   self-contained pytest file that checks the scenario through the spec's interfaces.
+   `plan_from_dict` validates both (optional in a hand-written plan); `Plan.spec`
+   carries the spec, and a revision gets the base's spec. Acceptance stays in the plan
+   file: `Lead.submit_plan` does not copy it into the task, so the worker's prompt
+   never contains it (tested), like a maintainer's hidden test. At the plan
+   checkpoint `check_acceptance` runs each test on the original snapshot in the
+   sandbox (the claim-probe runner, its own directory): it must fail there ("fails
+   today"); one that already passes checks nothing the task adds and is flagged, as
+   are invalid ones and tasks without one. The results are recorded in the plan
+   (`acceptance_check`), and seam-ui's plan summary shows each task's scenario. First
+   real plan (greeter, "add shout and count_words", $0.05): a precise spec with
+   non-goals, one task (correctly not split: both functions live in `lib.py`), and an
+   acceptance test that fails today and checks only the new functions. Nothing runs
+   the acceptance tests after merge yet: that is the evaluator (15.2).
 4. **Goldfish review.** N reviewers, each a separate model run in fresh context,
    given only `spec.md`, the plan and the repo. No planner conversation. Lenses:
    - *comprehension*: can the spec be followed without the conversation that made it;

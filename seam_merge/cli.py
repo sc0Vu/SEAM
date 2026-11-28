@@ -19,7 +19,7 @@ from pathlib import Path
 
 from seam_merge import __version__
 from seam_merge.coordinator import escalation
-from seam_merge.coordinator.claims import check_claims, unprobed_claims
+from seam_merge.coordinator.claims import check_acceptance, check_claims, unprobed_claims
 from seam_merge.coordinator.clarify import (
     decided_goal,
     decisions_record,
@@ -263,12 +263,15 @@ def cmd_plan(args: argparse.Namespace) -> None:
         # in the sandbox with no network (doc §12).
         claims = check_claims(draft.plan.tasks, Path(d), sandbox_for(args))
         unprobed = unprobed_claims(draft.plan.tasks, Path(d))
+        # Each acceptance test must fail on today's code, or it checks nothing new.
+        acceptance = check_acceptance(draft.plan.tasks, Path(d), sandbox_for(args))
     _report_proxy(proxy)
     gaps = check_test_cmds(draft.plan.tasks, args.suite_cmd)
     changes = plan_changes(base.tasks, draft.plan.tasks) if base else []
     checks = {"plan_changes": changes,
               "base_progress": trimmed.merged + trimmed.escalated} if base else {}
-    kept = write_plan(out, plan_to_json(draft, goal_text, decided, stack, claim_check=claims,
+    kept = write_plan(out, plan_to_json(draft, goal_text, decided, stack,
+                                        acceptance_check=acceptance, claim_check=claims,
                                         unprobed_claims=unprobed, test_cmd_gaps=gaps,
                                         **checks), in_place)
     if kept:
@@ -285,6 +288,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
     if base:
         _print_changes(changes, args.base, trimmed)
     _print_claims(claims, unprobed)
+    _print_acceptance(acceptance, draft.plan.tasks)
     _print_gaps(gaps)
     usage = format_usage(draft.usage) if draft.usage else "n/a"
     print(f"\nwrote {out}  (${draft.cost_usd:.2f}; {usage})")
@@ -364,6 +368,21 @@ def write_plan(out: Path, text: str, in_place: bool = False) -> Path | None:
     tmp.write_text(text)
     os.replace(tmp, out)
     return kept
+
+
+def _print_acceptance(results, tasks) -> None:
+    """Each task's acceptance test on today's code: it should fail there. One that
+    already passes, or a task without one, is called out for the human."""
+    missing = [t["key"] for t in tasks if not t.get("acceptance")]
+    ok = sum(r.outcome == "fails today" for r in results)
+    print(f"\nacceptance tests: {ok}/{len(results)} fail on today's code, as they should"
+          if results else "\nacceptance tests: none")
+    for r in results:
+        if r.outcome != "fails today":
+            why = r.detail or "it checks nothing the task adds"
+            print(f"  WARNING {r.outcome.upper()}: {r.task}: {why}")
+    if missing:
+        print(f"  no acceptance test: {missing}")
 
 
 def _print_claims(claims, unprobed=()) -> None:
