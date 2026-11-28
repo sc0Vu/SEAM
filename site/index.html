@@ -102,6 +102,7 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
     <nav>
       <a class="opt" href="#how">How it works</a>
       <a class="opt" href="#drive">Drive it</a>
+      <a class="opt" href="#loop">Loop</a>
       <a class="opt" href="#console">Console</a>
       <a class="opt" href="#results">Results</a>
       <a href="#start">Get started</a>
@@ -145,7 +146,7 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
   <div class="wrap">
     <h2>How it works</h2>
     <div class="flow" role="list">
-      <div class="stage" role="listitem"><b>LEAD</b><span>A goal becomes typed, file-scoped, dependency-ordered tasks — from a hand-written plan, or drafted by an LLM planner that reads the repo in the sandbox.</span></div>
+      <div class="stage" role="listitem"><b>LEAD</b><span>A goal becomes typed, file-scoped, dependency-ordered tasks — from a hand-written plan, or drafted by an LLM planner that reads the repo in the sandbox. It can first ask what the goal leaves open (2D or 3D? offline or online?), and writes a spec plus a hidden acceptance test per task.</span></div>
       <div class="arrow" aria-hidden="true">↓</div>
       <div class="stage" role="listitem"><b>TASK STORE</b><span>Atomic claim: matching type, dependencies merged, scope disjoint from every in-flight task.</span></div>
       <div class="arrow" aria-hidden="true">↓</div>
@@ -162,7 +163,7 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
   <div class="wrap">
     <h2>Drive it your way</h2>
     <div class="grid">
-      <div class="card"><h3>The <code>seam</code> CLI</h3><p>Plan, run, watch and rule from a terminal: <code>plan</code>, <code>run</code>, <code>status</code>, <code>inspect</code>, <code>resolve</code>, <code>rework</code>, <code>cancel</code>, <code>amend</code>.</p></div>
+      <div class="card"><h3>The <code>seam</code> CLI</h3><p>Plan, run, watch and rule from a terminal: <code>clarify</code>, <code>plan</code>, <code>run</code>, <code>evaluate</code>, <code>loop</code>, <code>status</code>, <code>inspect</code>, <code>resolve</code>, <code>rework</code>, <code>cancel</code>, <code>amend</code>.</p></div>
       <div class="card"><h3>From your coding agent (MCP)</h3><p><code>seam-mcp</code> exposes the same commands as MCP tools for Claude Code or Claude Desktop. The repos it may touch and the most one call may spend are fixed at launch, not by the client.</p></div>
       <div class="card"><h3>A local console (<code>seam-ui</code>)</h3><p>A page on 127.0.0.1 that drives a real <code>seam-mcp</code>: draft a plan, edit it or have Claude revise it in place, run it, watch the job, and rule on escalated tasks. <a href="#console">See it below.</a></p></div>
     </div>
@@ -170,12 +171,44 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
   </div>
 </section>
 
+<section id="loop">
+  <div class="wrap">
+    <h2>Plan until it is done: the build loop</h2>
+    <p>One run rarely finishes a goal. <code>seam loop</code> keeps going, round by round, and
+    judges "done" by tests, not by the agents' word.</p>
+    <div class="flow" role="list">
+      <div class="stage" role="listitem"><b>CLARIFY &amp; PLAN</b><span>The planner lists what the goal leaves open, with recommended defaults; you answer, and fix the stack (e.g. Python 3.12, pygame 2.6). It writes a spec and, per task, an acceptance test that must fail on today's code. Workers never see it.</span></div>
+      <div class="arrow" aria-hidden="true">↓</div>
+      <div class="stage workers" role="listitem"><b>RUN</b><span>The team works as above: disjoint scopes, independent review, the full suite before each merge.</span></div>
+      <div class="arrow" aria-hidden="true">↓</div>
+      <div class="stage" role="listitem"><b>EVALUATE</b><span>Every merged task's acceptance test runs on the merged tree in the sandbox, earlier rounds' too. Gaps: broken, not done, unchecked. No model calls.</span></div>
+      <div class="arrow" aria-hidden="true">↓</div>
+      <div class="stage" role="listitem"><b>REVISE &amp; APPROVE</b><span>The planner revises the plan from the gaps alone; you approve it (or edit it) before the next round. Complete when no gap is left.</span></div>
+    </div>
+    <div class="grid">
+      <div class="card"><h3>Bounded</h3><p>One budget for runs and revisions, a round cap, and a stop when a revision makes no progress. Then you decide.</p></div>
+      <div class="card"><h3>Escalations stay human</h3><p>An escalated task pauses the loop until you rule on it. The loop never resolves one.</p></div>
+      <div class="card"><h3>Approval by default</h3><p><code>--auto</code> skips your approval between rounds. It is opt-in, warned at launch and labelled unmeasured; over MCP the server must allow it.</p></div>
+    </div>
+<pre><code>seam clarify --repo ~/my-clone --goal "make a car racing game" \
+    --stack "Python 3.12; pygame 2.6" --out decisions.json   # answer it, then:
+seam plan --repo ~/my-clone --decisions decisions.json --out plan.json
+seam loop --repo ~/my-clone --plan plan.json --budget-usd 5   # waits for --approve</code></pre>
+    <p style="color:var(--muted)">The first real loop (November 2026, greeter): a hidden
+    acceptance test caught that <code>count_words(None)</code> crashed; the revision planned
+    one fix; round 2 merged it and evaluated complete, re-checking round 1's work. About
+    $0.13. It also exposed three loop bugs, fixed the same day. One loop on a toy repo shows
+    the mechanism, not how well it works.</p>
+  </div>
+</section>
+
 <section id="console">
   <div class="wrap">
     <h2>The local console</h2>
     <p><code>seam-ui</code> starts a real <code>seam-mcp</code> and drives it from a page on
-    127.0.0.1: every tool as a form, plus the views below. It listens on loopback only and
-    needs the token in the URL it prints.</p>
+    127.0.0.1: every tool as a form, plus the views below, a loop panel, and job logs that
+    stream live over a WebSocket while a job runs. It listens on loopback only and needs the
+    token in the URL it prints.</p>
 <pre><code>seam-ui --state-dir ~/seam-state --repo ~/my-clone --max-budget-usd 3</code></pre>
     <p style="color:var(--muted)">A real session (November 2026): the goal "make a car racing
     game" on an empty repository, with Python 3.12, pygame 2.6 and desktop fixed as the
@@ -222,6 +255,7 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
         <tr><td>LLM planner on the boltons goal</td><td><span class="pill ok">valid plan</span> right dependency; found the cross-module coupling on its own</td><td>$0.07</td></tr>
         <tr><td>That plan, run unedited</td><td><span class="pill warn">merged 2/2</span> but 2 test-passing defects shipped (one inherited from a boltons bug)</td><td>$0.47</td></tr>
         <tr><td>LLM planner on the 8-feature goal, run unedited</td><td><span class="pill warn">merged 8/8</span> same plan as the hand-written one; probes found 1 defect, inherited from a boltons bug</td><td>$1.44</td></tr>
+        <tr><td>First build loop (toy repo, hidden acceptance test)</td><td><span class="pill ok">complete in 2 rounds</span> the evaluator caught a missing case; the revision fixed it</td><td>≈ $0.13</td></tr>
         <tr><td>Replay: 7 merged boltons fixes, goals from contributor PRs, judged by the maintainers' hidden tests</td><td><span class="pill warn">merged 14/15</span> 27/27 hidden target tests pass where work merged; 1 false escalation (its branch was correct); 1 silent API break, from a wrong planner contract the reviewer enforced</td><td>$2.91</td></tr>
         <tr><td>Replay rerun with the existing-test guard and claim probes</td><td><span class="pill warn">merged 12/13</span> 27/27 hidden target tests where work merged; 0 regressions; 1 escalated, again a correct branch</td><td>$2.73</td></tr>
       </tbody>
@@ -258,6 +292,9 @@ seam run --repo ~/seam-demo/case1 \
 
 # or let the planner draft a plan for your goal, review it, then run it
 seam plan --repo ~/my-clone --goal "…" --out plan.json
+
+# or keep going until it is done: run, evaluate, revise, approve, repeat
+seam loop --repo ~/my-clone --plan plan.json --budget-usd 5
 
 # or do all of that from a local console
 seam-ui --state-dir ~/seam-state --repo ~/my-clone --max-budget-usd 3</code></pre>
