@@ -241,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--credential-env", required=True, choices=sorted(CREDENTIAL_KINDS))
     p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--listen", default="0.0.0.0",
+                   help="address to bind (127.0.0.1 when run on the host, not in a container)")
     p.add_argument("--upstream", default=DEFAULT_UPSTREAM)
     p.add_argument("--allow", action="append", default=None,
                    help="client CIDR to serve (repeatable; default: any)")
@@ -253,8 +255,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     allow = [ipaddress.ip_network(c) for c in args.allow] if args.allow else None
     server = serve(CREDENTIAL_KINDS[args.credential_env], secret,
-                   ("0.0.0.0", args.port), args.upstream, allow, args.token_cap)
-    print(f"seam-proxy: listening on :{args.port}", file=sys.stderr, flush=True)
+                   (args.listen, args.port), args.upstream, allow, args.token_cap)
+    print(f"seam-proxy: listening on {args.listen}:{args.port}", file=sys.stderr, flush=True)
     server.serve_forever()
     return 0
 

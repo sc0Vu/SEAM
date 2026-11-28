@@ -1139,3 +1139,49 @@ page never grants); and the Host header must name the loopback address, which bl
 DNS rebinding. The token travels in the URL fragment, so it never appears in a request
 line or a log. Agent-written text (diffs, notes, plans) is rendered as text, never as
 HTML. Tests drive a real `seam-mcp` child through the page's HTTP API.
+
+## 14. Host mode — `--unsafe-host` (built; opt-in, unsafe)
+
+**Constraint served: reach, at a stated cost to safety.** Some machines have no
+container engine (a locked-down laptop, a CI runner without Docker). Without one,
+SEAM could not run at all. `--unsafe-host` on `plan` and `run` (and as a launch flag
+of `seam-mcp`/`seam-ui`) runs everything on the host instead. **It suspends
+invariant 10 and weakens invariant 13**, so it is opt-in per launch, prints a warning
+every time, and is never a default. An MCP client cannot select it: only the
+server's launch flags decide (§13).
+
+**What it gives up.** Agents (Claude Code with `--dangerously-skip-permissions`),
+agent-written code, and every test run execute as the invoking user, with that
+user's files and open network egress. A prompt-injected worker can do anything that
+user can do: read or change files outside its worktree, rewrite the worktree's
+`.git` pointer (no read-only mount), or send data anywhere. The preflight egress
+check (§10) is skipped. Only the warning says egress is open.
+
+**What it keeps.**
+- Integration does not depend on the sandbox, so it is unchanged: worktrees,
+  file-scope disjointness, scope-expansion requests, the independent review, the
+  serialized merge, and the full-suite gate (invariants 1–9, 11, 12).
+- The credential proxy (§10) runs as a host process (`HostCredentialProxy`) bound to
+  127.0.0.1, serving only 127.0.0.1, with the same allowlist and token cap. It
+  inherits the credential by env-var name. Workers get the proxy URL and a placeholder
+  of the same kind. So the credential is in no worker's environment or argv, and the
+  token cap still meters what workers send through the proxy. It is **not
+  protected**: a same-user process can read the proxy's environment.
+- `HostSandbox` gives each command an allowlisted environment (PATH, locale, TERM,
+  TMPDIR, user/shell, TZ, plus the proxy's placeholder values) and a HOME of its own
+  (`<state-dir>/tmp/host-home`). So no credential, `PYTHON*` or proxy setting from
+  SEAM's environment leaks in, and the user's own Claude Code settings, hooks and
+  MCP servers do not load into workers. A timeout kills the command's whole process
+  group.
+
+**Requirements.** `claude` and the suite's tools (e.g. `python -m pytest`) on the
+host PATH, instead of in the image.
+
+**Tested.** Unit tests run `HostSandbox` and `HostCredentialProxy` for real: env
+allowlist, HOME, exit codes, process-group kill, and proxy health, refusal, log and
+argv. No real-agent run in host mode yet. In particular, whether host Claude Code
+picks the placeholder credential over a keychain login on macOS is unverified.
+
+**Other container engines** are not host mode: `--runtime podman` keeps every
+invariant (§9, Container engines).
+

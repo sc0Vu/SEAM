@@ -290,10 +290,14 @@ def test_run_job_appends_output_and_the_exit_code(tmp_path):
     assert log.read_text() == "earlier\nhi\n\n[seam-mcp] exit 3\n"
 
 
-def test_container_runtime_is_fixed_at_launch_not_by_the_client(cfg, fake_jobs):
-    """Only the server's launch flags pick the engine; a client argument is ignored."""
-    call(cfg, "run", repo=str(cfg.repos[0]), budget_usd=1, runtime="podman")
-    assert "--runtime" not in fake_jobs[0]
+def test_sandbox_mode_is_fixed_at_launch_not_by_the_client(cfg, fake_jobs):
+    """A client (or a prompt injected into one) cannot downgrade the sandbox: an
+    `unsafe_host` argument is ignored; only the server's launch flags count."""
+    call(cfg, "run", repo=str(cfg.repos[0]), budget_usd=1, unsafe_host=True)
+    assert "--unsafe-host" not in fake_jobs[0] and "--runtime" not in fake_jobs[0]
     podman = M.Config(cfg.state_dir, cfg.repos, 3, runtime="podman")
     call(podman, "draft_plan", repo=str(cfg.repos[0]), goal="g", name="n1", budget_usd=1)
     assert fake_jobs[1][fake_jobs[1].index("--runtime") + 1] == "podman"
+    host = M.Config(cfg.state_dir, cfg.repos, 3, unsafe_host=True)
+    call(host, "run", repo=str(cfg.repos[0]), budget_usd=1)
+    assert "--unsafe-host" in fake_jobs[2] and "--runtime" not in fake_jobs[2]

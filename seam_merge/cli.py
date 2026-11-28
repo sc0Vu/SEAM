@@ -41,6 +41,8 @@ from seam_merge.sandbox.docker import (
     build_image,
     engine,
 )
+from seam_merge.sandbox.host import WARNING as UNSAFE_HOST_WARNING
+from seam_merge.sandbox.host import HostCredentialProxy, HostSandbox
 from seam_merge.sandbox.proxy import CREDENTIAL_KINDS
 from seam_merge.store import TaskStore
 from seam_merge.store.lock import active_writer, writer_lock
@@ -117,7 +119,8 @@ def select_credential() -> str:
     return present[0]
 
 
-def preflight(args: argparse.Namespace, repo: GitRepo, sandbox: DockerSandbox) -> str:
+def preflight(args: argparse.Namespace, repo: GitRepo,
+              sandbox: DockerSandbox | HostSandbox) -> str:
     """Check everything a run needs before any tokens are spent; return the credential."""
     credential = select_credential()
     if shutil.which("claude") is None:
@@ -145,8 +148,36 @@ def container_box(args: argparse.Namespace, **kw) -> DockerSandbox:
     return DockerSandbox(args.image, docker=eng.exe, **eng.user_args(), **kw)
 
 
-def preflight_sandbox(args: argparse.Namespace, sandbox: DockerSandbox) -> None:
-    """The engine is up, the image exists, and the state dir is visible in containers."""
+def sandbox_for(args: argparse.Namespace, env_values: dict[str, str] | None = None,
+                **container_kw) -> DockerSandbox | HostSandbox:
+    """Where agents and tests run: a container (the default; invariant 10), or with
+    `--unsafe-host` the host itself, which ignores the container-only options
+    (network, read-only mounts) because it has nothing to enforce them with."""
+    if args.unsafe_host:
+        return HostSandbox(args.state_dir / "tmp" / "host-home", env_values)
+    return container_box(args, env_values=env_values, **container_kw)
+
+
+def proxy_for(args: argparse.Namespace,
+              credential: str) -> CredentialProxyContainer | HostCredentialProxy:
+    """The credential proxy (doc §10): a container, or a 127.0.0.1 host process in
+    `--unsafe-host` mode. Either way it is the only process given the credential."""
+    if args.unsafe_host:
+        return HostCredentialProxy(credential, token_cap=args.token_cap)
+    return CredentialProxyContainer(credential, args.image, token_cap=args.token_cap,
+                                    eng=engine(args.runtime))
+
+
+def preflight_sandbox(args: argparse.Namespace, sandbox: DockerSandbox | HostSandbox) -> None:
+    """The engine is up, the image exists, and the state dir is visible in containers.
+    In `--unsafe-host` mode there is no engine: it prints the warning instead."""
+    if args.unsafe_host:
+        print(UNSAFE_HOST_WARNING, file=sys.stderr, flush=True)
+        if shutil.which("claude") is None:
+            raise PreflightError("--unsafe-host runs the `claude` CLI on the host: "
+                                 "install it and put it on PATH")
+        (args.state_dir / "tmp").mkdir(parents=True, exist_ok=True)
+        return
     eng = engine(args.runtime)
     if shutil.which(eng.exe) is None:
         raise PreflightError(f"`{eng.exe}` is not on PATH (--runtime {eng.name})")
@@ -164,9 +195,16 @@ def preflight_sandbox(args: argparse.Namespace, sandbox: DockerSandbox) -> None:
                              "(colima shares only $HOME by default: use a state dir under it)")
 
 
-def check_proxy(args: argparse.Namespace, proxy: CredentialProxyContainer,
+def check_proxy(args: argparse.Namespace,
+                proxy: CredentialProxyContainer | HostCredentialProxy,
                 probe_dir: Path) -> None:
-    """From the worker network: the proxy must answer and nothing else be reachable."""
+    """From the worker network: the proxy must answer and nothing else be reachable.
+    In `--unsafe-host` mode the proxy answered when it started, and workers have
+    open egress, which is said rather than checked."""
+    if args.unsafe_host:
+        print("--unsafe-host: workers are NOT network-isolated; the proxy meters only "
+              "the model calls sent to it", file=sys.stderr)
+        return
     box = container_box(args, network=proxy.network)
     out = box.run(_PROXY_PROBE.format(health=proxy.health_url), probe_dir, timeout=120).output
     if "proxy ok" not in out:
@@ -189,16 +227,15 @@ def cmd_plan(args: argparse.Namespace) -> None:
         base = trimmed.base
         merged = [t for t in full.tasks if t["key"] in {m.task for m in trimmed.merged}]
     credential = select_credential()
-    preflight_sandbox(args, container_box(args))
+    preflight_sandbox(args, sandbox_for(args))
     scratch = args.state_dir / "tmp"
     with tempfile.TemporaryDirectory(prefix="seam-plan-", dir=scratch) as d:
         if not snapshot(repo, args.target, Path(d)):
             print(f"{args.target!r} has no commits yet: planning from an empty tree "
                   "(`run` will need a first commit)")
-        with CredentialProxyContainer(credential, args.image, token_cap=args.token_cap,
-                                      eng=engine(args.runtime)) as proxy:
+        with proxy_for(args, credential) as proxy:
             check_proxy(args, proxy, scratch)
-            box = container_box(args, network=proxy.network, env_values=proxy.worker_env())
+            box = sandbox_for(args, proxy.worker_env(), network=proxy.network)
             planner = ClaudeCodePlanner(box, model=args.model, max_budget_usd=args.budget_usd,
                                         suite_cmd=args.suite_cmd)
             print(f"planning on {args.repo}@{args.target} (cap ${args.budget_usd:.2f})")
@@ -206,7 +243,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
                      else planner.plan(goal_text, Path(d)))
         # The plan's claims about today's code, checked on that same untouched code
         # in the sandbox with no network (doc §12).
-        claims = check_claims(draft.plan.tasks, Path(d), container_box(args))
+        claims = check_claims(draft.plan.tasks, Path(d), sandbox_for(args))
     _report_proxy(proxy)
     unprobed = unprobed_claims(draft.plan.tasks)
     gaps = check_test_cmds(draft.plan.tasks, args.suite_cmd)
@@ -350,7 +387,7 @@ def _run(args: argparse.Namespace) -> None:
     repo.author = run_author(args, repo)
     print(f"commits authored by {repo.author or 'SEAM (no git user configured)'}, "
           "committed by SEAM")
-    tests = container_box(args)
+    tests = sandbox_for(args)
     credential = preflight(args, repo, tests)
     store = _store(args.state_dir)
     scratch = args.state_dir / "tmp"
@@ -364,14 +401,13 @@ def _run(args: argparse.Namespace) -> None:
     if args.plan:
         _add_goal(args)
         _print_gaps(check_test_cmds(load_plan(args.plan).tasks, args.suite_cmd))
-    with CredentialProxyContainer(credential, args.image, token_cap=args.token_cap,
-                                  eng=engine(args.runtime)) as proxy:
+    with proxy_for(args, credential) as proxy:
         check_proxy(args, proxy, scratch)
         _run_team(args, store, repo, tests, scratch, proxy, merger)
     _report_proxy(proxy)
 
 
-def _report_proxy(proxy: CredentialProxyContainer) -> None:
+def _report_proxy(proxy: CredentialProxyContainer | HostCredentialProxy) -> None:
     """What the workers drew through the proxy, and anything it refused."""
     if proxy.metered() is not None:
         cap = f"{proxy.token_cap:,}" if proxy.token_cap is not None else "none"
@@ -382,8 +418,8 @@ def _report_proxy(proxy: CredentialProxyContainer) -> None:
 
 def _run_team(args, store, repo, tests, scratch, proxy, merger) -> None:
     # Workers see only the proxy URL and a placeholder credential (doc §10).
-    worker_box = container_box(args, network=proxy.network,
-                               env_values=proxy.worker_env(), readonly=(".git",))
+    worker_box = sandbox_for(args, proxy.worker_env(), network=proxy.network,
+                             readonly=(".git",))
     types = sorted({t.spec.type for t in store.list() if t.state not in TERMINAL})
     workers = [
         ClaudeCodeWorker(f"{ty}-{i}", ty, worker_box, model=args.model,
@@ -571,6 +607,11 @@ def parser() -> argparse.ArgumentParser:
         sp.add_argument("--state-dir", type=lambda s: Path(s).expanduser().resolve(),
                         default=Path(".seam").resolve(), help="task store + worktrees")
 
+    def unsafe_host(sp):
+        sp.add_argument("--unsafe-host", action="store_true",
+                        help="UNSAFE: no container; agents and tests run on this machine "
+                             "as you (for hosts without docker/podman; doc §14)")
+
     def runtime(sp):
         sp.add_argument("--runtime", choices=sorted(ENGINES),
                         default=os.environ.get(ENGINE_ENV) or None,
@@ -590,6 +631,7 @@ def parser() -> argparse.ArgumentParser:
     pl.add_argument("--target", default="main")
     pl.add_argument("--image", default=DEFAULT_IMAGE)
     runtime(pl)
+    unsafe_host(pl)
     pl.add_argument("--model")
     pl.add_argument("--budget-usd", type=float, default=1.0, help="ceiling for planning")
     pl.add_argument("--suite-cmd", default=DEFAULT_SUITE_CMD,
@@ -628,6 +670,7 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--suite-cmd", default=DEFAULT_SUITE_CMD, help="the FULL suite")
     r.add_argument("--image", default=DEFAULT_IMAGE)
     runtime(r)
+    unsafe_host(r)
     r.add_argument("--model")
     r.add_argument("--reviewer-model")
     r.add_argument("--author", type=identity, metavar="'NAME <EMAIL>'",

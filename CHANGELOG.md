@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`--unsafe-host` (opt-in, UNSAFE)** on `plan`, `run`, `seam-mcp` and `seam-ui`:
+  for machines with no container engine. Agents and tests run on the host as you,
+  with open network egress, and it warns every launch. Kept: every integration gate,
+  an allowlisted env and separate HOME per command, and the credential proxy (a
+  127.0.0.1 host process with the same token cap). An MCP client cannot turn it on.
 - **Podman as the container engine**: `--runtime podman` on `plan`, `run` and
   `image build` (or `SEAM_CONTAINER_RUNTIME=podman`). Rootless Podman maps the host
   user with `--userns keep-id`; the proxy gets egress through a SEAM-made

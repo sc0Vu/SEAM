@@ -64,9 +64,12 @@ class Config:
     repos: tuple[Path, ...]
     max_budget_usd: float = 5.0
     runtime: str | None = None  # container engine for plan/run jobs (None: seam's default)
+    unsafe_host: bool = False  # plan/run jobs run on the host, no container (UNSAFE)
 
     def sandbox_args(self) -> list[str]:
         """The sandbox flags every plan/run job gets: fixed here, never by a client."""
+        if self.unsafe_host:
+            return ["--unsafe-host"]
         return ["--runtime", self.runtime] if self.runtime else []
 
     @property
@@ -471,10 +474,15 @@ def main(argv: list[str] | None = None) -> int:
                    help="the most one run or plan may spend")
     p.add_argument("--runtime", choices=sorted(cli.ENGINES),
                    help="container engine for plan/run jobs")
+    p.add_argument("--unsafe-host", action="store_true",
+                   help="UNSAFE: plan/run jobs run agents and tests on this machine, "
+                        "with no container")
     a = p.parse_args(argv)
-    cfg = Config(a.state_dir, tuple(a.repo), a.max_budget_usd, a.runtime)
+    cfg = Config(a.state_dir, tuple(a.repo), a.max_budget_usd, a.runtime, a.unsafe_host)
     print(f"seam-mcp: state dir {cfg.state_dir}, repos {[str(r) for r in cfg.repos]}, "
           f"cap ${cfg.max_budget_usd:.2f}", file=sys.stderr)
+    if cfg.unsafe_host:
+        print(cli.UNSAFE_HOST_WARNING, file=sys.stderr)
     serve(cfg)
     return 0
 

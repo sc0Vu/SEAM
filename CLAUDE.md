@@ -54,7 +54,10 @@ Postgres, a UI.
    full suite with no textual conflict, it goes to `needs_human`. Judgment lives there.
 10. **Sandboxed execution.** Agent-WRITTEN code, build steps, and all test runs
     execute in a sandbox (container), never on the host. A worker's diff is data
-    until it has passed review and merge; its tests are untrusted code.
+    until it has passed review and merge; its tests are untrusted code. The ONLY
+    exception is the explicit, per-launch `--unsafe-host` opt-in (doc §14), for
+    machines with no container engine: it must stay opt-in, warn every time, and never
+    be selectable by an MCP client or the default.
 11. **Bounded retries.** A task that fails review a fixed number of times (default 3)
     goes to `needs_human` — it never loops `changes_requested` forever. A merge
     failure (textual or semantic) escalates on the FIRST failure; there is no merge
@@ -65,7 +68,9 @@ Postgres, a UI.
     never reaches main.
 13. **Secrets via env only.** LLM/agent API keys from env vars; never hard-coded or
     committed. `.env` and `*.local.*` gitignored. Agent containers never hold a real
-    credential; model API calls go through the SEAM credential proxy.
+    credential; model API calls go through the SEAM credential proxy. (Under
+    `--unsafe-host` the proxy is a host process and workers get only a placeholder, but
+    a same-user process can still read it: the credential is not protected there.)
 
 ## Tech (v1 choices — revisable, flagged as such)
 - **Python** orchestrator + engine (matches worker runtimes; fastest to skeleton).
@@ -110,6 +115,7 @@ seam image build                            # build the sandbox image (once)
 seam proposals [--out goal.txt]             # draft a goal from workers' proposals
 seam-ui --state-dir <d> --repo <clone>      # local page to try every seam-mcp tool
 seam plan|run ... --runtime podman          # container engine (default docker)
+seam plan|run ... --unsafe-host             # UNSAFE: no container (doc §14)
 pytest && ruff check .                      # test + lint gate (use .venv/bin/)
 ```
 All but `image build` take `--state-dir` (default `./.seam`). The real-agent v1 run is
