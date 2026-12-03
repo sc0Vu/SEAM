@@ -223,6 +223,10 @@ jobs (`list_jobs`, and `job` for one job's log).
 It is a plain stdio MCP server, so any MCP client can drive SEAM: plan, run, watch,
 and rule on escalations from the agent you already use.
 
+In Claude Code, the `seam-build` skill (`.claude/skills/seam-build/`) teaches the agent
+the workflow: clarify, plan, `seam loop` with a roadmap, and handing escalations to
+you rather than ruling on them.
+
 **Claude Code** (tested):
 
 ```sh
