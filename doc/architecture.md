@@ -1173,7 +1173,9 @@ not the product UI the current milestone (CLAUDE.md) defers. Its "Start here" vi
 (2026-12-03) is a guide over the same tools for someone new to SEAM: the steps in plain
 words, a glossary, and the next action read from `loop`, `status` and `list_jobs`
 (a task in `needs_human` first, then a running job, then the loop's phase). It calls
-nothing the forms do not, and starts nothing by itself. Unlike `seam-mcp` it opens a port, so:
+nothing the forms do not, and starts nothing by itself. Each view has a URL in the
+fragment (`view`, plus `task`, `name`, `job` or `plan`); opening one runs only a
+read-only view, and `action` is never a link key, so no link can start a job. Unlike `seam-mcp` it opens a port, so:
 it binds 127.0.0.1 only; each API call must carry a random per-launch token in an
 `X-Seam-Token` header (a cross-site page cannot set it without a CORS preflight the
 page never grants); and the Host header must name the loopback address, which blocks

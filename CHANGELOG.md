@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **seam-ui views have URLs**: the address names the open view and its key field
+  (`#token=…&view=inspect&task=32`), so reload, Back and bookmarks return there. A
+  link runs only read-only views; tools that spend or rule only get their form filled.
 - **A cancelled or escalated task tells the next revision why**: its `not done` gap
   carries the human's ruling notes and the escalation note. Before, the planner saw
   only "state: cancelled" and, under `--auto`, could plan the same mistake again.

@@ -88,6 +88,24 @@ def test_every_tool_has_a_plain_label_and_no_label_names_a_missing_tool(ui):
     assert "Start here" in page
 
 
+def test_a_link_opens_only_read_only_views_and_never_carries_an_action(ui):
+    """Views have URLs (#token=…&view=inspect&task=32). Opening one may run a read,
+    never a tool that spends or rules, and `action` (loop continue/approve) is not a
+    link key, so a link cannot start a job."""
+    import re
+    port, _ = ui
+    page = request(port, "GET", "/", token=None)[1].decode()
+    keys = set(re.findall(r'"(\w+)"', re.search(r"const LINK_KEYS = \[(.*?)\]", page).group(1)))
+    assert keys == {"task", "name", "job", "plan"}
+    auto = set(re.findall(r'"(\w+)"', re.search(r"const READ_ONLY = new Set\(\[(.*?)\]\)",
+                                                page, re.S).group(1)))
+    spends = set(re.findall(r'"(\w+)"', re.search(r"const SPENDS = new Set\(\[(.*?)\]\)",
+                                                  page).group(1)))
+    rulings = set(re.findall(r'"(\w+)"', re.search(r"const RULINGS = new Set\(\[(.*?)\]\)",
+                                                   page).group(1)))
+    assert not auto & (spends | rulings | {"save_plan", "answer_decisions", "loop_start"})
+
+
 def test_status_reaches_the_state_dir(ui):
     port, _ = ui
     res = call(port, "status")

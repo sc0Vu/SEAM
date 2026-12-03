@@ -130,6 +130,37 @@ dl.glossary dt { font-weight: 600; } dl.glossary dd { margin: 0; color: var(--mu
 // Every value from the server is rendered with textContent, never innerHTML:
 // diffs, notes and plans are agent-written text.
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+// The URL names the open view (e.g. #token=…&view=inspect&task=32), so a reload,
+// a bookmark or Back returns to it. Only these read-only views open themselves
+// from a link; any other view only fills its form, and nothing that spends or
+// rules runs from a URL.
+const LINK_KEYS = ["task", "name", "job", "plan"];  // never `action`: a link must not act
+const READ_ONLY = new Set(["status", "list_jobs", "job", "inspect", "show_plan", "show_decisions",
+                           "list_plans", "loop", "environment", "worker_log"]);
+let routing = false;
+function setLink(view, args = {}) {
+  if (routing) return;
+  const q = new URLSearchParams({ token: TOKEN, view });
+  for (const k of LINK_KEYS) if (args[k] !== undefined && args[k] !== "") q.set(k, args[k]);
+  const hash = "#" + q.toString();
+  if (location.hash !== hash) history.pushState(null, "", hash);
+}
+function openLink() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  const view = q.get("view");
+  if (!view || view === "home" || !TOOLS[view]) return home();
+  const args = {};
+  for (const k of LINK_KEYS) if (q.has(k)) args[k] = k === "task" ? Number(q.get(k)) : q.get(k);
+  routing = true;
+  try {
+    if (view === "job" && args.job) return watchJob(args.job);
+    if (view === "show_plan" && args.name) { select("show_plan", args); return openPlan(args.name); }
+    if (view === "show_decisions" && args.name) return openDecisions(args.name);
+    const v = select(view, args);
+    if (READ_ONLY.has(view) && Object.keys(args).length) v.fire();
+  } finally { routing = false; }
+}
+window.addEventListener("popstate", openLink);
 const GROUPS = [
   ["1 · Plan", ["clarify", "show_decisions", "answer_decisions", "draft_plan", "list_plans",
                 "show_plan", "save_plan"]],
@@ -284,6 +315,7 @@ function select(name, prefill = {}) {
   if (liveView?.stop) liveView.stop();
   current = name;
   const given = Object.keys(prefill).length > 0;
+  setLink(name, prefill);
   if (!given) prefill = DRAFTS[name] || {};
   for (const b of document.querySelectorAll("nav button")) b.classList.toggle("active", b.dataset.tool === name);
   // The open tool's group unfolds, so where you are is always visible.
@@ -324,6 +356,7 @@ function select(name, prefill = {}) {
         !confirm(`${name} ${JSON.stringify(args, null, 1)}\n\nProceed?`)) return;
     if (refresh && document.hidden) return;  // a background tab does not poll
     if (refresh && current !== name) return;
+    if (!refresh) setLink(name, args);
     go.disabled = true;
     let res;
     const out = $("out"), top = out.scrollTop;
@@ -356,6 +389,7 @@ async function home() {
   clearInterval(timer); timer = null;
   if (liveView?.stop) liveView.stop();
   current = "home"; liveView = null;
+  setLink("home");
   for (const b of document.querySelectorAll("nav button")) b.classList.toggle("active", b.dataset.tool === "home");
   $("result").hidden = true;
   const card = $("tool");
@@ -927,7 +961,7 @@ function toastNote(text) {
     TOOLS = Object.fromEntries(tools.map((t) => [t.name, t]));
     const info = server.serverInfo || {};
     $("meta").textContent = `${info.name || "seam-mcp"} ${info.version || ""} · MCP ${server.protocolVersion} · ${tools.length} tools`;
-    setupMenu(); buildNav(); home();
+    setupMenu(); buildNav(); openLink();
     if (TOOLS.environment) showEnv();
     setupNotify();
     checkJobs(); setInterval(checkJobs, NOTIFY_MS);
