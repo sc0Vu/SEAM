@@ -242,7 +242,7 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
       <div class="card"><h3>One merge at a time</h3><p>A single global merge slot. Each merge moves main; the next one is tested against the new main.</p></div>
       <div class="card"><h3>Escalate, never auto-resolve</h3><p>If the merged tree fails with no textual conflict, the task goes to a human. Main never receives the break.</p></div>
       <div class="card"><h3>Crash-safe, bounded</h3><p>The merge commit is recorded before main moves; review retries are capped; there is no infinite fix loop.</p></div>
-      <div class="card"><h3>The web, at arm's length</h3><p>Agents that write code have no internet. A researcher with only web search and fetch, and no repository, answers questions for the plan.</p></div>
+      <div class="card"><h3>The web, at arm's length</h3><p>Agents that write code have no internet. A researcher with only web search and fetch, and no repository, answers questions for the plan. A library the plan needs is downloaded by SEAM, pinned by sha256 in <code>seam.deps.json</code> for you to approve, and guarded at review.</p></div>
     </div>
   </div>
 </section>

@@ -4,15 +4,19 @@ Deterministic checks run first, so a reviewer model is only consulted (and paid 
 once the mechanical bar is met:
 1. independence — the reviewer is not the author (invariant 6);
 2. a non-empty diff that stays inside file_scope (invariant 3);
-3. no pre-existing test was rewritten unless the task lists it in
+3. vendored files (doc §16): no task changes a file `seam.deps.json` pins, only a
+   vendor task changes the manifest, and a vendor task's files match their pinned
+   sha256; a vendor task (SEAM wrote it, not a model) is then approved on that
+   check and its own test, without a reviewer model;
+4. no pre-existing test was rewritten unless the task lists it in
    `may_change_tests` (`reviewer.existing_tests`): an edited test would let a
    behavior change pass the full suite unseen;
-4. the task's own tests pass on its branch, run in the sandbox (invariants 5, 10);
-5. only then the reviewer runtime judges the diff against the spec, given the changed
+5. the task's own tests pass on its branch, run in the sandbox (invariants 5, 10);
+6. only then the reviewer runtime judges the diff against the spec, given the changed
    files as they were at the merge base (whole by default; with `focused_context`,
    large files are cut to what the diff touches and uses; bounded by
    `context_chars`), so it reviews against the real code, not its memory of it;
-6. with `probe_cmd` set, the reviewer's adversarial probe tests run in the sandbox on
+7. with `probe_cmd` set, the reviewer's adversarial probe tests run in the sandbox on
    the branch, and any genuine failure rejects the change (doc §11).
 """
 
@@ -23,6 +27,7 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
+from seam_merge.deps import MANIFEST, VENDOR_TYPE, VendorError, entries, vendor_problems
 from seam_merge.engine.errors import SeamError
 from seam_merge.engine.git import GitRepo
 from seam_merge.engine.scope import path_in_scope
@@ -119,6 +124,11 @@ class ReviewGate:
                 f"edited outside file_scope {list(task.spec.file_scope)}: {outside}. "
                 "Revert those files; if they are truly needed, request a scope expansion.",
             )
+        vendor = self.vendor_check(task, branch, changed)
+        if vendor:
+            return Verdict(False, "vendored dependencies:\n" + "\n".join(
+                f"  {p}" for p in vendor) + "\nRestore the vendored files; to change a "
+                "dependency, the lead plans a vendor task.")
         rewritten = self.rewritten_tests(branch, changed, task.spec.may_change_tests)
         if rewritten:
             listed = "\n".join(f"  {how}: {tid}" for tid, how in rewritten.items())
@@ -147,6 +157,11 @@ class ReviewGate:
                 why = "timed out" if result.timed_out else f"failed (exit {result.exit_code})"
                 return Verdict(False, f"task tests {why} on the branch:\n{test_output}")
 
+        if task.spec.type == VENDOR_TYPE:
+            # SEAM wrote it from bytes the human approved by hash; the hashes and the
+            # manifest were checked above and by its test: nothing for a model to judge.
+            return Verdict(True, "vendor task: every file matches the sha256 pinned in "
+                           f"the approved plan, and {MANIFEST} lists them.\n{test_output}")
         diff = self.repo.diff(self.target, branch)
         files, omitted = self.originals(branch, changed, diff)
         verdict = self.reviewer.review(ReviewRequest(
@@ -155,6 +170,19 @@ class ReviewGate:
         if self.probe_cmd and verdict.probes:
             return self.run_probes(branch, verdict)
         return verdict
+
+    def vendor_check(self, task: Task, branch: str, changed: list[str]) -> list[str]:
+        """`deps.vendor_problems` for this branch (empty = fine)."""
+        base = self.repo.merge_base(self.target, branch)
+        head = self.repo.rev_parse(branch)
+        is_vendor = task.spec.type == VENDOR_TYPE
+        try:
+            own = entries(task.spec.spec_ref) if is_vendor else []
+        except VendorError as e:
+            return [str(e)]
+        return vendor_problems(changed, self.repo.read_file(base, MANIFEST),
+                               self.repo.read_file(head, MANIFEST),
+                               lambda p: self.repo.read_file(head, p), is_vendor, own)
 
     def rewritten_tests(self, branch: str, changed: list[str],
                         allowed: tuple[str, ...]) -> dict[str, str]:

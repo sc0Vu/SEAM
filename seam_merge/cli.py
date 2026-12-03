@@ -38,6 +38,7 @@ from seam_merge.coordinator.evaluate import BLOCKING, Evaluation, TaskProgress, 
 from seam_merge.coordinator.lead import Budget, Lead, Plan, PlanError, goal_budget, load_plan
 from seam_merge.coordinator.plan_checks import check_test_cmds, plan_changes
 from seam_merge.coordinator.revision import TrimmedBase, trim_base
+from seam_merge.deps import VENDOR_TYPE, pin_vendor, verify
 from seam_merge.engine.errors import SeamError
 from seam_merge.engine.git import GitRepo, Identity
 from seam_merge.engine.merge import MergeEngine
@@ -70,6 +71,7 @@ from seam_merge.store import TaskStore
 from seam_merge.store.lock import active_writer, writer_lock
 from seam_merge.workers.claude_code import ClaudeCodeWorker
 from seam_merge.workers.transcript import render, task_logs
+from seam_merge.workers.vendor import VendorWorker
 
 AUTH_ENV = tuple(CREDENTIAL_KINDS)  # the real one goes only to the credential proxy
 
@@ -297,11 +299,15 @@ def cmd_plan(args: argparse.Namespace) -> None:
             check_proxy(args, proxy, scratch)
             box = sandbox_for(args, proxy.worker_env(), network=proxy.network)
             planner = ClaudeCodePlanner(box, model=args.model, max_budget_usd=args.budget_usd,
-                                        suite_cmd=args.suite_cmd)
+                                        suite_cmd=args.suite_cmd, offline=args.offline)
             print(f"planning on {args.repo}@{args.target} (cap ${args.budget_usd:.2f})")
             draft = (planner.plan(goal_text, Path(d), base=base, merged=merged,
                                   research=research) if base
                      else planner.plan(goal_text, Path(d), research=research))
+        # Vendored files: downloaded here on the host (https; data, never run), pinned
+        # by sha256 into the plan for the human to approve (doc §16).
+        vendor = pin_vendor(draft.plan.tasks, args.state_dir / "vendor-cache",
+                            offline=args.offline)
         # The plan's claims about today's code, checked on that same untouched code
         # in the sandbox with no network (doc §12).
         claims = check_claims(draft.plan.tasks, Path(d), sandbox_for(args))
@@ -316,7 +322,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
     kept = write_plan(out, plan_to_json(draft, goal_text, decided, stack,
                                         acceptance_check=acceptance, claim_check=claims,
                                         unprobed_claims=unprobed, test_cmd_gaps=gaps,
-                                        **checks), in_place)
+                                        vendor_check=vendor, **checks), in_place)
     if kept:
         print(f"revised {out} in place; the previous version is kept as {kept}")
     by_key = {t["key"]: t for t in draft.plan.tasks}
@@ -333,9 +339,22 @@ def cmd_plan(args: argparse.Namespace) -> None:
     _print_claims(claims, unprobed)
     _print_acceptance(acceptance, draft.plan.tasks)
     _print_gaps(gaps)
+    _print_vendor(vendor)
     usage = format_usage(draft.usage) if draft.usage else "n/a"
     print(f"\nwrote {out}  (${draft.cost_usd:.2f}; {usage})")
     print(f"review it, then: seam run --repo {args.repo} --plan {out} ...")
+
+
+def _print_vendor(findings: list) -> None:
+    if not findings:
+        return
+    print("\nvendored dependencies (downloaded by SEAM, pinned by sha256; check each "
+          "url, version and license before you approve):")
+    for f in findings:
+        print(f"  {'PINNED' if f.ok else 'NOT PINNED'}  {f.task}/{f.name}: {f.detail}")
+    if any(not f.ok for f in findings):
+        print("  a vendor task that is not pinned fails when it runs: fix its url, or "
+              "remove it from the plan")
 
 
 def plan_goal(args: argparse.Namespace) -> tuple[str, list[dict] | None, tuple[str, ...]]:
@@ -531,7 +550,8 @@ class CliSteps:
                     "--base", state.plan, "--base-goal", state.goal, "--goal", revision_goal,
                     "--out", str(out), "--budget-usd", f"{budget:.4f}", "--target", s["target"],
                     "--suite-cmd", s["suite_cmd"], *self._sandbox(s), *self._model(s),
-                    *(["--fresh-goal"] if fresh else []), *research],
+                    *(["--fresh-goal"] if fresh else []), *research,
+                    *([] if state.web else ["--offline"])],
                    "revising the plan")
         return str(out), float(json.loads(out.read_text()).get("cost_usd") or 0.0)
 
@@ -853,6 +873,16 @@ def cmd_research(args: argparse.Namespace) -> None:
     print(f"read it, then plan with it: seam plan ... --research {out}")
 
 
+def cmd_deps(args: argparse.Namespace) -> None:
+    """Check every file `seam.deps.json` pins in a checkout (doc §16)."""
+    problems = verify(Path(args.dir))
+    if problems:
+        for p in problems:
+            print(f"  {p}")
+        raise PreflightError(f"{len(problems)} vendored file(s) do not match seam.deps.json")
+    print("every vendored file matches its pinned sha256")
+
+
 def research_text(paths: list[str] | None) -> str:
     """The reports given with --research, joined, for the planner."""
     parts = []
@@ -1051,8 +1081,10 @@ def _run_team(args, store, repo, tests, scratch, proxy, merger) -> None:
         ClaudeCodeWorker(f"{ty}-{i}", ty, worker_box, model=args.model,
                          max_budget_usd=args.run_budget_usd,
                          log_dir=args.state_dir / "logs")
-        for ty in types for i in range(1, args.workers + 1)
+        for ty in types if ty != VENDOR_TYPE for i in range(1, args.workers + 1)
     ]
+    if VENDOR_TYPE in types:  # SEAM writes pinned files itself: no model (doc §16)
+        workers.append(VendorWorker(args.state_dir / "vendor-cache"))
     if not workers:
         raise PreflightError("no unfinished tasks: pass --plan or run add-goal first")
     reviewer = ClaudeCodeReviewer(model=args.reviewer_model or args.model,
@@ -1294,10 +1326,17 @@ def parser() -> argparse.ArgumentParser:
                     help="the FULL suite `run` will use, so test_cmds can match it")
     pl.add_argument("--token-cap", type=int, default=500_000,
                     help="metered tokens the credential proxy forwards (doc §10)")
+    pl.add_argument("--offline", action="store_true",
+                    help="plan no dependency download (doc §16)")
     pl.add_argument("--research", action="append", metavar="FILE",
                     help="a report from `seam research`, given to the planner as data "
                          "(repeatable)")
     pl.set_defaults(func=cmd_plan)
+
+    dp = sub.add_parser("deps", help="check vendored files against seam.deps.json")
+    dp.add_argument("action", choices=["verify"])
+    dp.add_argument("--dir", default=".", help="a checkout of the repository (default: .)")
+    dp.set_defaults(func=cmd_deps)
 
     rs = sub.add_parser("research", help="research a question on the web, for a plan")
     common(rs)
@@ -1395,7 +1434,7 @@ def parser() -> argparse.ArgumentParser:
     lp.add_argument("--plan-budget-usd", type=float, default=0.5, help="ceiling per revision")
     lp.add_argument("--offline", action="store_true",
                     help="no web: a `## research ...` milestone is planned as ordinary "
-                         "work (set at start)")
+                         "work, and no plan downloads a dependency (set at start)")
     lp.add_argument("--auto", action="store_true",
                     help="UNMEASURED: put revised plans in without asking (escalations "
                          "still pause)")

@@ -9,7 +9,12 @@
     planner as data. In the loop, a `## research …` roadmap milestone runs it; every
     later plan gets the report. MCP: `research`, `show_research`, `draft_plan`
     `research`.
-  - `seam loop --offline` turns research off.
+  - Vendored dependencies: the planner may plan a `vendor` task (url, version, dest,
+    license); `seam plan` downloads it over https and pins its sha256 in the plan for
+    you to approve; SEAM writes it and `seam.deps.json` (no model), and the review
+    gate rejects any other change to a pinned file. `seam deps verify` re-checks a
+    checkout.
+  - `--offline` turns off research and downloads.
 - **A stopped loop says what failed, and can tell you.** A "no progress" stop now
   names its gaps (test, kind, first line of the error); for an earlier round's test
   it says the test may be obsolete and how to drop it. `seam loop --status` lists the

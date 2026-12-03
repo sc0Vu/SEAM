@@ -30,7 +30,7 @@ from seam_merge.sandbox.base import Sandbox
 from seam_merge.workers.claude_code import parse_result_json, usage_from_result
 
 PLANNER_TOOLS = ("Glob", "Grep", "Read")
-TASK_TYPES = ("backend", "frontend", "devops", "ui", "docs")
+TASK_TYPES = ("backend", "frontend", "devops", "ui", "docs", "vendor")
 
 PLAN_SCHEMA = {
     "type": "object",
@@ -58,6 +58,11 @@ PLAN_SCHEMA = {
                     "acceptance": {"type": "object", "properties": {
                         "scenario": {"type": "string"}, "code": {"type": "string"}},
                         "required": ["scenario", "code"]},
+                    "vendor": {"type": "array", "items": {
+                        "type": "object",
+                        "properties": {k: {"type": "string"} for k in
+                                       ("name", "version", "url", "dest", "license")},
+                        "required": ["name", "version", "url", "dest", "license"]}},
                 },
                 "required": ["key", "type", "description", "spec_ref", "file_scope",
                              "blocked_by", "test_cmd", "may_change_tests", "claim_probes",
@@ -118,7 +123,7 @@ Rules:
   helpers), offline and headless, run from the repository root. It must FAIL on
   today's code (it checks what the task adds); it is checked on today's code before
   work starts, and the worker never sees it, so it cannot be written to pass it.
-- Do not split work that does not genuinely divide: one indivisible feature is one
+{vendor_rule}- Do not split work that does not genuinely divide: one indivisible feature is one
   task. Fewer, well-scoped tasks beat many tiny ones.
 - key: short snake_case, unique. type: "backend" unless clearly another kind.
 - goal: a short slug naming the goal. notes: your rationale, any overlapping scopes,
@@ -129,6 +134,24 @@ Rules:
   consistent with it.
 """
 
+
+_VENDOR_RULE = """\
+- A third-party file the product needs that is not in the repository (a browser
+  library to copy in, a font, a data file): plan ONE task of type "vendor" for it,
+  with `vendor`: [{{"name", "version", "url", "dest", "license"}}]: url is https and
+  pinned to that exact version and file (from the research, if given), dest is the
+  path in the repository (e.g. web/vendor/three.module.min.js). SEAM downloads it,
+  pins its sha256 for the human to approve, and writes it; no agent does, and workers
+  have no network. Fill the vendor task's other fields briefly; SEAM replaces its
+  spec_ref, tests and acceptance. Tasks that use the file list the vendor task in
+  blocked_by and never edit it. Dependencies the project installs with its package
+  manager go in its own manifest instead, not here.
+"""
+
+_OFFLINE_RULE = """\
+- Nothing can be downloaded: plan no task of type "vendor". Use only what is in the
+  repository or what the task writes itself.
+"""
 
 _SUITE_RULE = """\
   After each merge the FULL suite runs as: {suite}
@@ -203,10 +226,13 @@ class ClaudeCodePlanner:
         timeout: float = 1800,
         claude: str = "claude",
         suite_cmd: str | None = None,
+        offline: bool = False,
     ) -> None:
         """`suite_cmd`: the full suite the merge engine will run, so the planner can
-        give each task's `test_cmd` the same collection flags (e.g. doctests)."""
+        give each task's `test_cmd` the same collection flags (e.g. doctests).
+        `offline`: nothing will be downloaded, so the planner plans no vendor task."""
         self.suite_cmd = suite_cmd
+        self.offline = offline
         self.sandbox = sandbox
         self.id = id
         self.model = model
@@ -230,6 +256,7 @@ class ClaudeCodePlanner:
         return read_only_command(self.claude, _PROMPT.format(
             goal=goal.strip(), base_section=base_section,
             claim_words=", ".join(f'"{w}"' for w in CLAIM_WORDS),
+            vendor_rule=_OFFLINE_RULE if self.offline else _VENDOR_RULE,
             suite_rule=_SUITE_RULE.format(suite=self.suite_cmd) if self.suite_cmd else ""),
             PLAN_SCHEMA, self.max_budget_usd, self.model)
 

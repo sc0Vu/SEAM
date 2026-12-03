@@ -39,7 +39,9 @@ An indivisible feature is one task, not a team.
 Research first when the goal needs facts from the web (another product, a library
 to choose): `seam research --question "<what to find out>" --context "<the
 product>" --out r.md`, show the user the report, then plan with `--research r.md`.
-The researcher sees no code.
+The researcher sees no code. A plan may include a `vendor` task: SEAM downloads
+the file and prints its url, hash and license; point those out to the user
+before they approve.
 
 ## 2. Write a roadmap when the product is bigger than one plan
 

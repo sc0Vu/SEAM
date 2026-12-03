@@ -1586,5 +1586,32 @@ report is kept (`LoopState.research`) and every later plan gets it. `seam loop
 `research`, `show_research`, and `draft_plan`'s `research` (saved names, never
 paths).
 
+**B. Vendored dependencies (on by default).** A third-party file the product needs
+(a browser library, a font) is a task of type `vendor`, planned by the lead (invariant
+7) as `vendor: [{name, version, url, dest, license}]`. **No agent downloads or writes
+it.** `seam plan` downloads each url on the host (https only, redirects too; at most
+50 MB; bytes are data, never run), records its `sha256` in the plan, and caches the
+bytes in `<state-dir>/vendor-cache/<sha256>`; the plan's `vendor_check` and its
+printout show url, size, hash and license for the human to approve. The task's
+spec_ref becomes its pinned entries, its test_cmd a hash check, its acceptance a
+pytest file that fails until the files and manifest match. At run, the
+`VendorWorker` (`workers/vendor.py`, behind the ordinary `Worker` interface,
+invariant 8; no model) writes the cached bytes (re-downloading only if the cache is
+gone, and refusing if upstream changed: the hash is the human's approval) and adds
+the entries to **`seam.deps.json`** at the repository root:
+`{"vendored": [{name, version, url, sha256, dest, license}]}`. The manifest lives
+in the repository because the product depends on it with or without SEAM; `seam deps
+verify --dir <checkout>` re-checks it. Package-manager dependencies keep their own
+lockfile; the manifest lists only copied files. The review gate adds a deterministic
+check before tests (`deps.vendor_problems`): no task may change a file the base
+manifest pins; only a vendor task may change the manifest; a vendor task may change
+only its own entries and the manifest, and every entry must match its file. A vendor
+task passing that check and its own test is approved without a reviewer model (SEAM
+wrote it from bytes approved by hash: nothing for a model to judge; the gate is
+independent of the VendorWorker, invariant 6). The merge-time full suite runs as for
+any task (invariant 5). The manifest is one shared file, so two vendor tasks never
+run at once (disjointness, invariant 2). `--offline` (plan or loop): the planner is
+told to plan no vendor task, and any vendor task is left unpinned (it fails if run).
+
 Unverified: none of A–C has run with real agents yet; the researcher's report quality
 and whether the planner uses vendor tasks well are unmeasured.

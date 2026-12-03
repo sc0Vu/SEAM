@@ -59,7 +59,8 @@ Postgres, a UI.
     exception is the explicit, per-launch `--unsafe-host` opt-in (doc §14), for
     machines with no container engine: it must stay opt-in, warn every time, and never
     be selectable by an MCP client or the default. Code-writing agents have no
-    internet. The web researcher has the web but no repository, shell or files.
+    internet. The web researcher has the web but no repository, shell or files; vendored files are
+    downloaded by SEAM, pinned by sha256 in the plan, never by an agent.
 11. **Bounded retries.** A task that fails review a fixed number of times (default 3)
     goes to `needs_human` — it never loops `changes_requested` forever. A merge
     failure (textual or semantic) escalates on the FIRST failure; there is no merge
@@ -97,7 +98,8 @@ seam_merge/          the one import package (PyPI: seam-merge); every module liv
   store/         task store (sqlite v1 → postgres); schema + atomic claim
   contract/      the frozen interface contract the lead owns (workers build against it)
   cli.py         `seam`: clarify | research | plan | run | evaluate | loop | status |
-                 add-goal | amend | inspect | resolve | rework | cancel
+                 add-goal | amend | inspect | resolve | rework | cancel | deps
+  deps.py        vendored files: pin by sha256 at plan time, seam.deps.json, gate check
   mcp_server.py  `seam-mcp`: the CLI as MCP tools (stdio); limits fixed at launch
   mcp_ui.py      `seam-ui`: local page that drives a real seam-mcp child (dev tool)
 doc/
@@ -120,6 +122,7 @@ seam loop --repo <clone> --plan <plan.json> # build loop; again to continue, --a
 seam loop ... --roadmap road.md --grow 2   # then roadmap milestones, then lead-chosen
 seam research --question "<prose>" --out r.md  # web research (no repo access)
 seam plan ... --research r.md               # plan with a research report as data
+seam deps verify --dir <checkout>           # vendored files vs seam.deps.json
 seam image build                            # build the sandbox image (once)
 seam proposals [--out goal.txt]             # draft a goal from workers' proposals
 seam-ui --state-dir <d> --repo <clone>      # local page to try every seam-mcp tool

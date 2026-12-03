@@ -782,3 +782,7 @@ def test_the_loop_passes_research_reports_to_every_later_plan(tmp_path, monkeypa
     s.research.append({"title": "research engines", "path": path})
     steps.revise(s, "next")
     assert calls[-1][calls[-1].index("--research") + 1] == path
+    assert "--offline" not in calls[-1]
+    s.web = False
+    steps.revise(s, "next")
+    assert "--offline" in calls[-1]
