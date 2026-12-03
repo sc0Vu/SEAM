@@ -192,6 +192,9 @@ def fake_steps(monkeypatch):
         def _goal_tasks(self, goal):
             return []
 
+        def taken_goals(self):
+            return set()
+
     FakeCliSteps.evals = []
     monkeypatch.setattr(cli, "CliSteps", FakeCliSteps)
     return FakeCliSteps
@@ -593,3 +596,51 @@ def test_seam_loop_drop_test_reopens_a_stopped_loop(tmp_path, fake_steps, capsys
     out = capsys.readouterr().out
     assert "dropped acceptance test server@g9" in out and "done: complete" in out
     assert "dropped test server@g9 (round 1): bad test" in out
+
+
+def test_a_new_loop_never_reuses_an_earlier_loops_goal_or_plan_names(tmp_path):
+    """The racing state dir (2026-12-04): a second loop on a plan with the same goal
+    named its revision `racing-game-polish-r2`, which the first loop had already
+    loaded (GoalAlreadyLoaded), after overwriting that loop's plan file."""
+    plans = tmp_path / "plans"
+    plans.mkdir()
+    assert cli._fresh_loop_name(tmp_path, "race", set()) == "race"
+    (plans / "race-r2.json").write_text("{}")
+    assert cli._fresh_loop_name(tmp_path, "race", set()) == "race-2"
+    assert cli._fresh_loop_name(tmp_path, "race", {"race-2-r3"}) == "race-3"
+    assert cli._fresh_loop_name(tmp_path, "racer", {"race-r2"}) == "racer"  # prefix only
+
+
+def test_amend_skips_a_goal_id_another_loop_took(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "main", lambda argv: calls.append(argv) or 0)
+    steps = cli.CliSteps(tmp_path, tmp_path / "s")
+    monkeypatch.setattr(steps, "taken_goals", lambda: {"race-r2", "race-r2-b"})
+    s = L.LoopState(plan="p.json", goal="race", budget_usd=1, pending="r2.json",
+                    settings={"name": "race"})
+    assert steps.amend(s) == "race-r2-c"
+    assert calls[-1][calls[-1].index("--goal") + 1] == "race-r2-c"
+
+
+def test_revise_never_overwrites_another_loops_plan_and_amend_follows_it(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_main(argv):
+        calls.append(argv)
+        if argv[0] == "plan":
+            open(argv[argv.index("--out") + 1], "w").write(json.dumps({"goal": "g", "tasks": []}))
+        return 0
+
+    monkeypatch.setattr(cli, "main", fake_main)
+    steps = cli.CliSteps(tmp_path, tmp_path / "s")
+    monkeypatch.setattr(steps, "taken_goals", lambda: {"race-r2"})
+    other = tmp_path / "s" / "plans" / "race-r2.json"
+    other.parent.mkdir(parents=True)
+    other.write_text("the other loop's plan")
+    s = L.LoopState(plan="p.json", goal="race", budget_usd=1, settings={
+        "name": "race", "plan_budget": 0.5, "target": "main", "suite_cmd": "pytest",
+        "image": "img"})
+    path, _ = steps.revise(s, "next")
+    assert path.endswith("race-r2-b.json") and other.read_text() == "the other loop's plan"
+    s.pending = path
+    assert steps.amend(s) == "race-r2-b"

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fix: a second loop in a state dir collided with the first one's names.** It
+  named its revision `<goal>-r2` like the first loop had, overwrote that loop's plan
+  file and failed with `GoalAlreadyLoaded`. A new loop now picks an unused name, and
+  a revision skips goal ids and plan files already taken (`-r2-b`, ...), so a loop
+  stuck this way continues.
 - **The loop pauses on a test that may be wrong** instead of stopping "no progress":
   when every gap left is an acceptance test that has never passed, even after a
   revision aimed at it merged, it names the tests and waits. `seam loop --drop-test

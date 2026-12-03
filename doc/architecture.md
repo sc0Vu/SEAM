@@ -1445,7 +1445,13 @@ loop` (cli.py, `CliSteps`) performs each step as the ordinary command in-process
 `run` (with the plan on the first round), `evaluate` (the current plan plus every
 earlier round's passed acceptance tests, keyed `key@goal`, as a regression check),
 `plan --base --base-goal` with the evaluation's `revision_goal`, and `amend` to the
-goal `<name>-r<k>` — so their checks, locks and budgets apply unchanged; the loop
+goal `<name>-r<k>` (the plan file `plans/<name>-r<k>.json`) — so their checks, locks
+and budgets apply unchanged. Names never collide: a new loop's `<name>` is suffixed
+(`-2`, `-3`, ...) when an earlier loop in the state dir has goals or plan files under
+it, and a revision takes the first free `<name>-r<k>`, `-r<k>-b`, ... (neither a goal
+the store has nor an existing plan file), so a loop never overwrites another's plan
+nor hits `GoalAlreadyLoaded` (found 2026-12-04: a second loop on a plan with the same
+goal tried to load `racing-game-polish-r2` again). The loop
 holds only its own `loop.lock`, never the writer lock. Budget: one ceiling for runs
 and revisions together (run spend carries across amended goals, §8; revision cost is
 read from the plan file's `cost_usd`). Phases that wait for the human: `approve`

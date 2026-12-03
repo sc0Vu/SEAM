@@ -512,9 +512,10 @@ class CliSteps:
     def revise(self, state: loop_.LoopState, revision_goal: str,
                fresh: bool = False) -> tuple[str, float]:
         s = state.settings
-        out = self.state_dir / "plans" / f"{s['name']}-r{state.round + 1}.json"
+        # The next free `<name>-r<k>[-b…]`: never another loop's plan file or goal (a
+        # failed attempt of ours that left a file just moves on to the next name).
+        out = self.state_dir / "plans" / f"{self._next_goal(state)}.json"
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.unlink(missing_ok=True)  # ours: a revision that failed before writing it
         budget = min(s["plan_budget"], state.run_budget())
         self._main(["plan", "--repo", str(self.repo), "--state-dir", str(self.state_dir),
                     "--base", state.plan, "--base-goal", state.goal, "--goal", revision_goal,
@@ -530,8 +531,33 @@ class CliSteps:
         except OSError as e:
             raise loop_.LoopError(f"cannot read the roadmap {state.roadmap}: {e}") from None
 
+    def taken_goals(self) -> set[str]:
+        """Every goal id the state dir already has: loaded (it has tasks) or recorded
+        in an amendment."""
+        db = self.state_dir / "seam.sqlite"
+        if not db.exists():
+            return set()
+        store = TaskStore(db)
+        try:
+            return {t.spec.goal_id for t in store.list()} | {
+                g for pair in store.amendments() for g in pair}
+        finally:
+            store.close()
+
+    def _next_goal(self, state: loop_.LoopState, plan_ok: str | None = None) -> str:
+        """`<name>-r<k>`, or the first free `-b`, `-c`, ... after it: not a goal this
+        state dir has, nor a plan file already there (except `plan_ok`). Another loop
+        may have used the name (loops started before names were made unique)."""
+        base, taken = f"{state.settings['name']}-r{state.round + 1}", self.taken_goals()
+        plans = self.state_dir / "plans"
+        for g in [base] + [f"{base}-{c}" for c in "bcdefghijklmnopqrstuvwxyz"]:
+            if g not in taken and (g == plan_ok or not (plans / f"{g}.json").exists()):
+                return g
+        raise loop_.LoopError(f"no free goal id after {base!r}")
+
     def amend(self, state: loop_.LoopState) -> str:
-        new_goal = f"{state.settings['name']}-r{state.round + 1}"
+        # The goal is named after the pending plan's file, which revise chose free.
+        new_goal = self._next_goal(state, plan_ok=Path(state.pending).stem)
         self._main(["amend", "--state-dir", str(self.state_dir), "--from-goal", state.goal,
                     "--plan", str(state.pending), "--goal", new_goal], "amending the goal")
         return new_goal
@@ -551,6 +577,17 @@ def _loop_lock(state_dir: Path):
         yield
     finally:
         os.close(fd)
+
+
+def _fresh_loop_name(state_dir: Path, name: str, taken: set[str]) -> str:
+    """A name no earlier loop in this state dir used: its revisions are goals
+    `<name>-r<k>` and plan files `plans/<name>-r<k>.json`, so a reused name would
+    collide with them (`GoalAlreadyLoaded`) and overwrite their plans."""
+    plans = state_dir / "plans"
+    for n in [name] + [f"{name}-{i}" for i in range(2, 1000)]:
+        if not any(g.startswith(f"{n}-r") for g in taken) and not any(plans.glob(f"{n}-r*.json")):
+            return n
+    raise loop_.LoopError(f"no free loop name for {name!r} in {state_dir}")
 
 
 def _loop_status(state: loop_.LoopState) -> None:
@@ -606,6 +643,8 @@ def cmd_loop(args: argparse.Namespace) -> None:
             plan = load_plan(args.plan)
             name = re.sub(r"[^A-Za-z0-9_.-]+", "-", args.goal or plan.goal).strip("-.")[:40] \
                 or "loop"
+            name = _fresh_loop_name(args.state_dir, name,
+                                    CliSteps(args.repo, args.state_dir).taken_goals())
             state = loop_.LoopState(
                 plan=str(Path(args.plan).resolve()), goal=args.goal or plan.goal,
                 budget_usd=args.budget_usd, max_rounds=args.max_rounds, auto=args.auto,
