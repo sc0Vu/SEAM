@@ -11,6 +11,10 @@
 - **Live task and job lists in seam-ui**: Tasks overview and Background jobs refresh
   every 5 s by themselves (on by default; paused in a background tab), keep your
   scroll position, show when they last updated, and stay out of the call history.
+- **seam-ui's notification button shows its state**: "Notify me", "Notifications on"
+  (click to send a test) or "Notifications blocked" (with how to unblock). Before, it
+  vanished after one click whatever the answer, even when the prompt was dismissed,
+  and never showed when notifications were blocked.
 - **`seam loop` grows past a complete plan**: `--roadmap road.md` builds your
   milestones (each `## title`) in order after the plan is complete. The file is
   re-read at every milestone, so you can add features while the loop runs, and a

@@ -870,11 +870,53 @@ function notifyJob(job, state, label, error) {
   }
 }
 
+// The bell always shows where desktop notifications stand, and each state has a
+// next step: ask (default), send a test (on: proves the OS shows them too), or how
+// to unblock (blocked). Toasts inside the page appear in every state.
+const NOTIFY_HELP = {
+  default: ["🔔 Notify me", "Get a desktop notification when a job finishes or fails (the page " +
+            "must stay open). Click to allow."],
+  granted: ["🔔 Notifications on", "Desktop notifications are allowed. Click to send a test: if " +
+            "none appears, your OS blocks them for this browser (macOS: System Settings → " +
+            "Notifications → your browser)."],
+  denied: ["🔕 Notifications blocked", "This browser blocks notifications for this page. Allow " +
+           "them in the site settings (the icon left of the address), then reload. Job toasts " +
+           "still appear in the page."],
+};
+
 function setupNotify() {
   const btn = $("notify");
-  if (!("Notification" in window) || Notification.permission !== "default") return;
-  btn.hidden = false;
-  btn.onclick = async () => { await Notification.requestPermission(); btn.hidden = true; };
+  if (!("Notification" in window)) return;  // toasts only
+  const paint = () => {
+    const [text, help] = NOTIFY_HELP[Notification.permission] || NOTIFY_HELP.default;
+    btn.textContent = text; btn.title = help; btn.hidden = false;
+  };
+  const test = () => {
+    try { new Notification("SEAM: notifications work", { body: "You will get one when a job ends.",
+                                                          tag: "seam-test" }); }
+    catch { toastNote("This browser only shows notifications from a service worker; job toasts " +
+                      "still appear here."); }
+  };
+  btn.onclick = async () => {
+    const before = Notification.permission;
+    if (before === "granted") { test(); return; }
+    if (before === "denied") { toastNote(NOTIFY_HELP.denied[1]); return; }
+    let now = before;
+    try { now = await Notification.requestPermission(); } catch { /* older API: see below */ }
+    now = now || Notification.permission;
+    paint();
+    if (now === "granted") test();
+    else if (now === "denied") toastNote(NOTIFY_HELP.denied[1]);
+    else toastNote("No answer was given: click 🔔 Notify me again when you want notifications.");
+  };
+  paint();
+}
+
+function toastNote(text) {
+  const toast = el("div", { className: "toast", onclick: () => toast.remove() },
+                   [el("b", { textContent: "Notifications" }), el("span", { textContent: text })]);
+  $("toasts").append(toast);
+  setTimeout(() => toast.remove(), 15000);
 }
 
 (async () => {
