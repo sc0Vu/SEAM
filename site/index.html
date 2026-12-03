@@ -313,21 +313,25 @@ seam loop ... --roadmap road.md --grow 2   # then your milestones, then 2 the le
   <div class="wrap">
     <h2>The local console</h2>
     <p><code>seam-ui</code> starts a real <code>seam-mcp</code> and drives it from a page on
-    127.0.0.1: every tool as a form, plus the views below, a loop panel, and job logs that
-    stream live over a WebSocket while a job runs. It listens on loopback only and needs the
+    127.0.0.1. It opens on <b>Start here</b>: the steps from an idea to merged code in plain
+    words, and the one thing to do next. Every tool is a form under a plain label, the task
+    list and job list update live, and job logs stream over a WebSocket while a job runs. It listens on loopback only and needs the
     token in the URL it prints.</p>
 <pre><code>seam-ui --state-dir ~/seam-state --repo ~/my-clone --max-budget-usd 3</code></pre>
-    <p style="color:var(--muted)">A real session (November 2026): the goal "make a car racing
-    game" on an empty repository, with Python 3.12, pygame 2.6 and desktop fixed as the
-    stack. Clarifying cost $0.02 and planning $0.11. The status and inspect views are from a
-    real run of the escalation case. The home directory is shortened to <code>~</code>.</p>
+    <p style="color:var(--muted)">Real state dirs (December 2026): a racing game built by the
+    build loop with a roadmap and lead-chosen milestones (Start here, plan, jobs, loop), and
+    a real run of the escalation case (status, inspect). The clarify form shows example
+    input; the decisions screen is from the November session, where clarifying cost $0.02.
+    The home directory is shortened to <code>~</code>.</p>
     <div class="shots">
+      <figure><a href="img/console-0-start.png"><img src="img/console-0-start.png" width="1200" height="720" loading="lazy" alt="SEAM console: start here"></a><figcaption><b>Start here.</b> The path in five steps and the one thing to do next, worked out from the loop, the tasks and the jobs. Here the build loop is paused because one task needs a human ruling.</figcaption></figure>
       <figure><a href="img/console-1-clarify.png"><img src="img/console-1-clarify.png" width="1200" height="640" loading="lazy" alt="SEAM console: clarify first"></a><figcaption><b>Clarify first.</b> Give the goal and the stack you have already fixed. The planner reads the repository and asks only what is left open. Tools marked <code>$</code> spend money, capped by <code>budget_usd</code> and the server's launch limit.</figcaption></figure>
       <figure><a href="img/console-2-decisions.png"><img src="img/console-2-decisions.png" width="1200" height="1150" loading="lazy" alt="SEAM console: answer the decisions"></a><figcaption><b>Answer the decisions.</b> Each comes with options, a recommended default and the reason for it. Pick one or write your own; anything you leave unanswered takes the default, and the plan says so.</figcaption></figure>
-      <figure><a href="img/console-3-plan.png"><img src="img/console-3-plan.png" width="1200" height="1250" loading="lazy" alt="SEAM console: review the drafted plan"></a><figcaption><b>Review the drafted plan.</b> Tasks with their files and order, the decisions they were planned to, and the planner's notes. Here it noticed that two of the answers conflicted and said which one it followed. Edit the JSON, or have Claude revise it in place; nothing runs until you start <code>run</code>.</figcaption></figure>
+      <figure><a href="img/console-3-plan.png"><img src="img/console-3-plan.png" width="1200" height="1250" loading="lazy" alt="SEAM console: review the drafted plan"></a><figcaption><b>Review the drafted plan.</b> Tasks with their files and the acceptance test each must pass, and the planner's notes. Here it split the work into two tasks with disjoint files so they run in parallel, and flagged a client bug it found while reading. Edit the JSON, or have Claude revise it in place; nothing runs until you start it.</figcaption></figure>
       <figure><a href="img/console-4-jobs.png"><img src="img/console-4-jobs.png" width="1200" height="600" loading="lazy" alt="SEAM console: background jobs"></a><figcaption><b>Background jobs.</b> What each job is and how it ended, with a button to open the plan or the decisions it produced.</figcaption></figure>
       <figure><a href="img/console-5-status.png"><img src="img/console-5-status.png" width="1200" height="820" loading="lazy" alt="SEAM console: status"></a><figcaption><b>Status.</b> One task merged, one escalated: the full suite on the merged tree failed with no textual conflict, a semantic conflict between two tasks.</figcaption></figure>
       <figure><a href="img/console-6-inspect.png"><img src="img/console-6-inspect.png" width="1200" height="1071" loading="lazy" alt="SEAM console: inspect and rule"></a><figcaption><b>Inspect and rule.</b> The failing suite output and the rulings. A human decides; SEAM never resolves an escalation by itself.</figcaption></figure>
+      <figure><a href="img/console-7-loop.png"><img src="img/console-7-loop.png" width="1200" height="1100" loading="lazy" alt="SEAM console: the build loop"></a><figcaption><b>The build loop.</b> Round 9 of a real loop: the four roadmap milestones done, then three the lead chose itself (<code>--grow 3</code>), each re-checking earlier rounds' acceptance tests. Now it waits on one escalated task.</figcaption></figure>
     </div>
   </div>
 </section>
