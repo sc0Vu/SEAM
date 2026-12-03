@@ -260,6 +260,8 @@ def check_proxy(args: argparse.Namespace,
     out = box.run(_PROXY_PROBE.format(health=proxy.health_url), probe_dir, timeout=120).output
     if "proxy ok" not in out:
         raise PreflightError(f"credential proxy not reachable from {proxy.network}: {out[-300:]}")
+    if getattr(proxy, "open", False):
+        return  # the human gave these agents the internet (doc §16)
     if "egress blocked" not in out:
         raise PreflightError(f"{proxy.network} is not isolated: workers could reach the internet")
 

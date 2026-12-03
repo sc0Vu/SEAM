@@ -32,6 +32,10 @@ from seam_merge.sandbox.proxy import CREDENTIAL_KINDS, HEALTH_PATH
 DEFAULT_IMAGE = "seam-sandbox"  # built by `seam image build` from DOCKERFILE
 DOCKERFILE = Path(__file__).with_name("Dockerfile")  # package data
 WORKER_NETWORK = "seam-workers"  # --internal: no route out except via the proxy
+# Not internal: for agents a human has chosen to give the internet (the web
+# researcher, and workers under --worker-network). They still reach the model only
+# through the proxy, with a placeholder credential (invariant 13).
+OPEN_NETWORK = "seam-open"
 PROXY_PORT = 8080
 # Its source is passed to `python3 -c`, not mounted: a bind mount only works from a
 # host path the Docker VM shares (colima shares just $HOME), and the installed
@@ -260,15 +264,20 @@ class CredentialProxyContainer:
         runner: Runner = subprocess.run,
         token_cap: int | None = None,
         eng: Engine | None = None,
+        open: bool = False,
     ) -> None:
         """`token_cap`: metered tokens the proxy forwards before it refuses
         generation (None = no cap); it covers every agent that uses this proxy.
-        `eng`: the container engine; its executable overrides `docker`."""
+        `eng`: the container engine; its executable overrides `docker`.
+        `open`: serve agents on `OPEN_NETWORK`, which is NOT internal: they have the
+        internet. Only for an agent a human gave it (doc §16); the default keeps
+        agents on the internal network with no route out but the proxy."""
         if credential_env not in CREDENTIAL_KINDS:
             raise ProxyError(f"unknown credential {credential_env!r}")
         self.kind = CREDENTIAL_KINDS[credential_env]
         self.image = image
-        self.network = network
+        self.open = open
+        self.network = OPEN_NETWORK if open else network
         self.engine = eng or ENGINES[DEFAULT_ENGINE]
         self.docker = self.engine.exe if eng else docker
         self.script = Path(script).resolve()
@@ -319,16 +328,19 @@ class CredentialProxyContainer:
 
     def _ensure_network(self) -> list[str]:
         if self._network_info(self.network) is None:
-            made = self._docker("network", "create", "--internal", self.network)
+            made = self._docker("network", "create",
+                                *(() if self.open else ("--internal",)), self.network)
             if made.returncode != 0:
                 raise ProxyError(f"cannot create network {self.network}: {made.stderr}")
         info = self._network_info(self.network)
         if info is None:
             raise ProxyError(f"network {self.network} vanished after creating it")
         internal, subnets = info
-        if not internal:
-            raise ProxyError(f"network {self.network} exists but is not --internal; "
-                             f"remove it ({self.docker} network rm {self.network})")
+        if internal != (not self.open):
+            raise ProxyError(f"network {self.network} exists but is "
+                             + ("--internal, so it gives no internet" if self.open
+                                else "not --internal") +
+                             f"; remove it ({self.docker} network rm {self.network})")
         if not subnets:
             raise ProxyError(f"network {self.network} has no subnet")
         return subnets
@@ -370,6 +382,8 @@ class CredentialProxyContainer:
         if ran.returncode != 0:
             raise ProxyError(f"cannot start proxy: {ran.stderr}")
         self.started = True
+        if self.open:
+            return  # its network already routes out
         try:
             egress = self._ensure_egress()
         except ProxyError:

@@ -225,6 +225,28 @@ def test_proxy_refuses_a_non_internal_network():
     assert not any(c[1] == "run" for c in fake.calls)
 
 
+def test_an_open_proxy_serves_a_non_internal_network_and_never_an_internal_one():
+    """For agents a human gave the internet (the researcher, --worker-network): the
+    network routes out, so it must NOT be internal; the credential still stays in the
+    proxy, by name."""
+    from seam_merge.sandbox.docker import OPEN_NETWORK
+    fake = FakeDocker()
+    proxy = CredentialProxyContainer("ANTHROPIC_API_KEY", runner=fake, open=True)
+    with proxy:
+        pass
+    create = next(c for c in fake.calls if c[1:3] == ["network", "create"])
+    assert "--internal" not in create and create[-1] == OPEN_NETWORK
+    run = next(c for c in fake.calls if c[1] == "run")
+    assert run[run.index("--network") + 1] == OPEN_NETWORK
+    assert run[run.index("-e") + 1] == "ANTHROPIC_API_KEY"
+    assert not any(c[1:3] == ["network", "connect"] for c in fake.calls)
+    internal = FakeDocker(networks={OPEN_NETWORK: True})
+    with pytest.raises(ProxyError, match="gives no internet"):
+        CredentialProxyContainer("ANTHROPIC_API_KEY", runner=internal, open=True).start()
+    closed = CredentialProxyContainer("ANTHROPIC_API_KEY", runner=FakeDocker())
+    assert closed.network == WORKER_NETWORK and not closed.open
+
+
 def test_proxy_is_removed_if_it_cannot_get_egress():
     fake = FakeDocker(have_network=True, fail=[("network", "connect")])
     proxy = CredentialProxyContainer("ANTHROPIC_API_KEY", runner=fake)
