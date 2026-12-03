@@ -1452,7 +1452,8 @@ ends the loop. A milestone is drafted with `plan --base --fresh-goal`: its goal
 chained onto it as a fix revision's is, so the prompt does not grow with every
 milestone and only the current one reads as next. The no-progress check and the round cap look only at the current
 milestone's rounds. `--roadmap`, `--grow` and `--vision` may also be given when
-continuing a loop (`--auto` may not: it is fixed at start).
+continuing a loop (`--auto` may not: it is fixed at start). They are saved even when the continue
+does nothing else (a loop paused on open escalations).
 
 *First real loop (2026-11-29, `--unsafe-host`, greeter case 1 plus acceptance tests,
 one of which checks something the task description leaves out: `count_words(None)

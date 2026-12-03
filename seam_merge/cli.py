@@ -613,6 +613,7 @@ def cmd_loop(args: argparse.Namespace) -> None:
                 left = [t.id for t in CliSteps(args.repo, args.state_dir)._goal_tasks(state.goal)
                         if t.state == State.NEEDS_HUMAN]
                 if left:
+                    state.save(path)  # keep a --roadmap/--grow/--vision given now
                     return _loop_status(state)
                 loop_.resume(state)
             elif state.phase == loop_.DONE and loop_.reopen(state):

@@ -476,3 +476,22 @@ def test_seam_loop_roadmap_and_grow_flags(tmp_path, fake_steps, capsys):
     assert cli.main([*base, "--status"]) == 0
     assert "milestone" in capsys.readouterr().out
 
+
+def test_a_roadmap_given_while_escalations_are_open_is_kept(tmp_path, fake_steps,
+                                                            monkeypatch, capsys):
+    from seam_merge.engine.states import State
+
+    class Open:
+        id, state = 9, State.NEEDS_HUMAN
+
+    road = tmp_path / "road.md"
+    road.write_text(ROADMAP)
+    base = ["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s")]
+    fake_steps.evals = []
+    monkeypatch.setattr(fake_steps, "run", lambda self, s: ([9], ""))
+    assert cli.main([*base, "--plan", EXAMPLES_PLAN]) == 0
+    assert "paused" in capsys.readouterr().out
+    monkeypatch.setattr(fake_steps, "_goal_tasks", lambda self, goal: [Open()])
+    assert cli.main([*base, "--roadmap", str(road)]) == 0
+    saved = json.loads((tmp_path / "s" / "loop.json").read_text())
+    assert saved["phase"] == "paused" and saved["roadmap"] == str(road)
