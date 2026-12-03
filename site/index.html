@@ -295,17 +295,28 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
       <div class="card"><h3>Bounded</h3><p>One budget for runs and revisions, a round cap, and a stop when a revision makes no progress. Then you decide.</p></div>
       <div class="card"><h3>Escalations stay human</h3><p>An escalated task pauses the loop until you rule on it. The loop never resolves one.</p></div>
       <div class="card"><h3>Approval by default</h3><p><code>--auto</code> skips your approval between rounds. It is opt-in, warned at launch and labelled unmeasured; over MCP the server must allow it. Milestones the lead chooses wait for you too, unless <code>--auto</code>.</p></div>
+      <div class="card"><h3>A wrong test is your call</h3><p>A test that never passed, even after a fix aimed at it, pauses the loop: the test may be what is wrong. A stop names the failing tests. <code>--drop-test key@goal</code> is your ruling that one is wrong or obsolete; the loop never drops one itself.</p></div>
+      <div class="card"><h3>It tells you</h3><p><code>--notify CMD</code> (or <code>$SEAM_LOOP_NOTIFY</code>) runs your own command when the loop waits for you, ends or fails, so you need no browser open. Only you set it; no MCP tool can.</p></div>
     </div>
 <pre><code>seam clarify --repo ~/my-clone --goal "make a car racing game" \
     --stack "Python 3.12; pygame 2.6" --out decisions.json   # answer it, then:
 seam plan --repo ~/my-clone --decisions decisions.json --out plan.json
 seam loop --repo ~/my-clone --plan plan.json --budget-usd 5   # waits for --approve
-seam loop ... --roadmap road.md --grow 2   # then your milestones, then 2 the lead picks</code></pre>
+seam loop ... --roadmap road.md --grow 2   # then your milestones, then 2 the lead picks
+seam loop ... --drop-test key@goal --why "…"   # your ruling: that test is wrong</code></pre>
     <p style="color:var(--muted)">The first real loop (November 2026, greeter): a hidden
     acceptance test caught that <code>count_words(None)</code> crashed; the revision planned
     one fix; round 2 merged it and evaluated complete, re-checking round 1's work. About
     $0.13. It also exposed three loop bugs, fixed the same day. One loop on a toy repo shows
     the mechanism, not how well it works.</p>
+    <p style="color:var(--muted)">A longer one (December 2026, a small multiplayer racing
+    game, <code>--auto</code>, <code>--grow 3</code>): 11 rounds built four roadmap
+    milestones and three the lead chose, 31 tasks merged. It stopped once on an acceptance
+    test the planner wrote wrong (it registered a two-letter name the code rightly refuses).
+    A second loop on the same game stopped on an earlier test that a planned change made
+    obsolete. Each time a human dropped the test.
+    Those stops are why the loop now pauses on a test that never passed and names what
+    failed. One game, unmeasured.</p>
   </div>
 </section>
 
@@ -315,7 +326,9 @@ seam loop ... --roadmap road.md --grow 2   # then your milestones, then 2 the le
     <p><code>seam-ui</code> starts a real <code>seam-mcp</code> and drives it from a page on
     127.0.0.1. It opens on <b>Start here</b>: the steps from an idea to merged code in plain
     words, and the one thing to do next. Every tool is a form under a plain label, the task
-    list and job list update live, and job logs stream over a WebSocket while a job runs. It listens on loopback only and needs the
+    list and job list update live, and job logs stream over a WebSocket while a job runs.
+    Each view has its own URL, so reload and Back return to it. Notices say when a job
+    ends, a task escalates or merges, or the loop waits or stops. It listens on loopback only and needs the
     token in the URL it prints.</p>
 <pre><code>seam-ui --state-dir ~/seam-state --repo ~/my-clone --max-budget-usd 3</code></pre>
     <p style="color:var(--muted)">Real state dirs (December 2026): a racing game built by the
