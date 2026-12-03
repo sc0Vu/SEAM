@@ -644,3 +644,74 @@ def test_revise_never_overwrites_another_loops_plan_and_amend_follows_it(tmp_pat
     assert path.endswith("race-r2-b.json") and other.read_text() == "the other loop's plan"
     s.pending = path
     assert steps.amend(s) == "race-r2-b"
+
+
+# -- saying what failed, and telling the human ----------------------------------------
+
+def test_a_no_progress_stop_names_the_gaps_and_how_to_drop_an_obsolete_test():
+    """The racing loop (2026-12-04) stopped "no progress: 1 blocking gap(s)" and its
+    notice named nothing: the gap was a round-1 test a planned change made obsolete."""
+    s = state()
+    s.history.append({"round": 1, "goal": "g1", "passed": ["howto"], "complete": False,
+                      "blocking": 1})  # it passed once: not a suspect test, an obsolete one
+    L.after_evaluate(s, {"complete": False, "passed": [], "gaps": [
+        {"task": "howto@g1", "kind": "broken",
+         "detail": "acceptance fails on the merged tree: has #howto"
+                   " -- assert 'id=\"howto\"' in page"}]})
+    assert s.phase == L.STOPPED
+    assert "howto@g1 (broken): assert 'id=\"howto\"' in page" in s.reason
+    assert "If a change to ['howto@g1'] was on purpose" in s.reason and "--drop-test" in s.reason
+    assert s.history[-1]["gaps"] == ["howto@g1 (broken): assert 'id=\"howto\"' in page"]
+
+
+def test_a_stop_on_the_current_plans_own_work_does_not_offer_a_drop():
+    s = state()
+    s.history.append({"round": 1, "goal": "g", "passed": [], "complete": False, "blocking": 1})
+    L.after_evaluate(s, ev(1))
+    assert s.phase == L.STOPPED and "t0 (not done): x" in s.reason
+    assert "--drop-test" not in s.reason
+
+
+def test_status_lists_the_last_evaluations_blocking_gaps(tmp_path, fake_steps, capsys):
+    base = ["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s")]
+    fake_steps.evals = [ev(2)]
+    assert cli.main([*base, "--plan", EXAMPLES_PLAN]) == 0
+    assert cli.main([*base, "--status"]) == 0
+    out = capsys.readouterr().out
+    assert "blocking gaps (last evaluation):\n    t0 (not done): x\n    t1 (not done): x" in out
+
+
+def test_the_notify_command_hears_when_the_loop_waits_ends_or_fails(tmp_path, fake_steps,
+                                                                     monkeypatch, capsys):
+    heard = tmp_path / "heard"
+    script = tmp_path / "note.sh"
+    script.write_text(f'#!/bin/sh\necho "$SEAM_LOOP_PHASE|$1" >> {heard}\n')
+    script.chmod(0o755)
+    base = ["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s")]
+    fake_steps.evals = [ev(2)]
+    assert cli.main([*base, "--plan", EXAMPLES_PLAN, "--notify", str(script)]) == 0
+    assert heard.read_text().startswith("approve|SEAM loop approve: review the revised plan")
+    assert cli.main([*base, "--status", "--notify", str(script)]) == 0  # nothing new: quiet
+    assert len(heard.read_text().splitlines()) == 1
+    monkeypatch.setenv("SEAM_LOOP_NOTIFY", str(script))  # the env var works the same
+    fake_steps.evals = [ev(0)]
+    assert cli.main([*base, "--approve"]) == 0
+    assert heard.read_text().splitlines()[-1].startswith("done|SEAM loop done: complete")
+    monkeypatch.setenv("SEAM_LOOP_NOTIFY", str(tmp_path / "missing"))
+    assert cli.main([*base, "--plan", EXAMPLES_PLAN]) == 0  # a broken notifier only warns
+    assert "the notify command failed" in capsys.readouterr().err
+
+
+def test_a_failed_step_is_announced_too(tmp_path, fake_steps, monkeypatch):
+    heard = tmp_path / "heard"
+    script = tmp_path / "note.sh"
+    script.write_text(f'#!/bin/sh\necho "$SEAM_LOOP_PHASE|$1" >> {heard}\n')
+    script.chmod(0o755)
+
+    def boom(self, state):
+        raise L.LoopError("amending the goal failed")
+
+    monkeypatch.setattr(fake_steps, "evaluate", boom)
+    assert cli.main(["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s"),
+                     "--plan", EXAMPLES_PLAN, "--notify", str(script)]) == 1
+    assert heard.read_text() == "failed|SEAM loop failed: amending the goal failed\n"

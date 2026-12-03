@@ -115,6 +115,14 @@ def after_run(state: LoopState, escalated: list[int], stopped: str = "") -> None
         state.phase, state.reason = EVALUATE, ""
 
 
+def gap_line(gap: dict) -> str:
+    """One line a human can act on: `task (kind): what failed`. For a failed test that
+    is the error after the scenario (`... -- AssertionError: ...`), cut short."""
+    detail = gap.get("detail", "")
+    short = detail.split(" -- ", 1)[-1].strip().splitlines()
+    return f"{gap['task']} ({gap['kind']}): {(short[0] if short else '')[:160]}"
+
+
 def after_evaluate(state: LoopState, evaluation: dict) -> None:
     """Record the evaluation and decide: done, stop, or revise the plan."""
     blocking = [g for g in evaluation["gaps"] if g["kind"] in ("broken", "not done",
@@ -124,7 +132,8 @@ def after_evaluate(state: LoopState, evaluation: dict) -> None:
                           "passed": evaluation.get("passed", []),
                           "blocking": len(blocking), "complete": evaluation["complete"],
                           "revision_goal": evaluation.get("revision_goal", ""),
-                          "milestone": state.milestone})
+                          "milestone": state.milestone,
+                          "gaps": [gap_line(g) for g in blocking[:10]]})
     if evaluation["complete"]:
         if state.roadmap or state.grow:  # GROW closes the milestone, then decides
             state.phase, state.reason = GROW, ""
@@ -156,10 +165,17 @@ def after_evaluate(state: LoopState, evaluation: dict) -> None:
             f"{state.plan}; if the code is wrong, fix the code. Then continue the loop")
         state.history[-1]["resume"] = EVALUATE
     elif previous and len(blocking) >= previous[-1]["blocking"]:
+        # Name the gaps, so the stop (and its notice) says what failed. An earlier
+        # round's test that passed before may be one a planned change made obsolete
+        # (racing: How to play moved off index.html on purpose): say how to drop it.
+        carried = [g["task"] for g in blocking if g["kind"] == "broken" and "@" in g["task"]]
         state.phase, state.reason = STOPPED, (
             f"no progress: {len(blocking)} blocking gap(s), {previous[-1]['blocking']} "
-            "before the last revision. Look at the evaluation, fix the plan or the "
-            "code, then start a new loop")
+            "before the last revision: " + "; ".join(gap_line(g) for g in blocking[:3])
+            + (f" (+{len(blocking) - 3} more)" if len(blocking) > 3 else "") + ". "
+            + (f"If a change to {carried} was on purpose, the earlier test is obsolete: "
+               "drop it (`seam loop --drop-test <name>`); otherwise " if carried else "")
+            + "fix the plan or the code, then start a new loop")
     elif state.round - state.milestone_round >= state.max_rounds:
         state.phase, state.reason = STOPPED, (
             f"round cap: {state.max_rounds} revision(s)"

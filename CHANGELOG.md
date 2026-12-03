@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A stopped loop says what failed, and can tell you.** A "no progress" stop now
+  names its gaps (test, kind, first line of the error); for an earlier round's test
+  it says the test may be obsolete and how to drop it. `seam loop --status` lists the
+  last evaluation's blocking gaps, and seam-ui's loop panel offers "Drop test…" for
+  them. `seam loop --notify CMD` (or `$SEAM_LOOP_NOTIFY`) runs your command when the
+  loop waits, ends or fails, with no browser open, e.g. on macOS:
+  `SEAM_LOOP_NOTIFY="osascript -e 'on run a' -e 'display notification (item 1 of a) with title \"SEAM\"' -e 'end run'"`.
 - **Fix: seam-ui's Tasks overview showed Inspect buttons for only the first 40
   tasks**, so newer ones (task 41 on) had none. Every task gets one now, newest first.
 - **Fix: a second loop in a state dir collided with the first one's names.** It

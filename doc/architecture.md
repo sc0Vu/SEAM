@@ -1482,7 +1482,15 @@ Only a human can tell which is wrong. `seam loop --drop-test key@goal [--why]` i
 ruling for an earlier round's test: the test is no longer run, it is listed under
 `dropped`, and the loop evaluates again (it also reopens a stopped loop). A current
 plan's test is fixed in the plan file. The loop never drops a test by itself. A test
-that once passed and now fails is a regression and still stops the loop. A run step whose goal is
+that once passed and now fails is a regression and still stops the loop; the stop
+reason names the gaps (`task (kind): first line of the error`), and for an earlier
+round's test it says the test may be obsolete after a planned change and how to drop
+it (the racing loop's round-1 test still wanted How to play on index.html after a
+milestone moved it to settings.html). Each history entry keeps its blocking gaps, and
+`--status` prints the last evaluation's. *Notices:* `seam loop --notify CMD` (else
+`$SEAM_LOOP_NOTIFY`) runs CMD when the loop waits, ends or a step fails, with the
+message as its last argument and `$SEAM_LOOP_PHASE`/`$SEAM_LOOP_REASON` set; it is
+the human's own command, so no MCP tool sets it, and a failing one only warns. A run step whose goal is
 loaded with every task merged or cancelled (a human cancelled the last unfinished
 ones) runs nothing and goes to evaluation, where the cancelled work is `not done`
 and the revision re-plans it; `seam run` itself would refuse with "no unfinished

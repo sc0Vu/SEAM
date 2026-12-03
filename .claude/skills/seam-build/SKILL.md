@@ -84,7 +84,7 @@ seam loop --repo <clone> --status
 | `paused` (acceptance test could not run) | Fix that test in the plan file it names, then `seam loop --repo <clone>` |
 | `paused` (test(s) "never passed") | Read the named test against the code and explain to the user which looks wrong. Only on their ruling: `seam loop --repo <clone> --drop-test key@goal --why "<why>"`, or fix the code |
 | `done` | Complete. To build more, add a `## milestone` to the roadmap and run `seam loop --repo <clone>` again |
-| `stopped` | Read the reason (budget, round cap, no progress, grow cap) and tell the user. A new loop needs `--plan` |
+| `stopped` | Read the reason (budget, round cap, no progress, grow cap) and tell the user. A no-progress stop names the failing tests; if one is an earlier round's test that a planned change made obsolete, explain that, and only on the user's ruling run `--drop-test key@goal --why "…"` (it reopens the loop). Otherwise a new loop needs `--plan` |
 
 ## 4. Add features while it runs
 

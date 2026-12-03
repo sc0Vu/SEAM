@@ -13,6 +13,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -609,6 +610,28 @@ def _loop_status(state: loop_.LoopState) -> None:
         result = "complete" if h["complete"] else f"{h['blocking']} blocking gap(s)"
         where = f" [{h['milestone']}]" if h.get("milestone") else ""
         print(f"  round {h['round']}{where}: {result}; passed {h['passed']}")
+    last = state.history[-1] if state.history else {}
+    if not last.get("complete", True) and last.get("gaps"):
+        print("  blocking gaps (last evaluation):")
+        for g in last["gaps"]:
+            print(f"    {g}")
+
+
+def _loop_notify(args: argparse.Namespace, phase: str, reason: str) -> None:
+    """Run the human's notify command (`--notify`, else $SEAM_LOOP_NOTIFY) when the
+    loop waits, ends or fails, with the message as its last argument and in
+    $SEAM_LOOP_PHASE / $SEAM_LOOP_REASON. Theirs alone: never set by an MCP client.
+    A failing command only warns: a notice must not break the loop."""
+    cmd = getattr(args, "notify", None) or os.environ.get("SEAM_LOOP_NOTIFY", "")
+    if not cmd.strip():
+        return
+    message = f"SEAM loop {phase}" + (f": {reason}" if reason else "")
+    env = {**os.environ, "SEAM_LOOP_PHASE": phase, "SEAM_LOOP_REASON": reason}
+    try:
+        subprocess.run([*shlex.split(cmd), message[:500]], env=env, timeout=30, check=False,
+                       stdin=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        print(f"warning: the notify command failed: {e}", file=sys.stderr)
 
 
 def _loop_growth(state: loop_.LoopState, args: argparse.Namespace) -> None:
@@ -693,7 +716,14 @@ def cmd_loop(args: argparse.Namespace) -> None:
                 state.save(path)
                 return _loop_status(state)
         state.save(path)
-        loop_.drive(state, CliSteps(args.repo, args.state_dir), save=lambda s: s.save(path))
+        try:
+            loop_.drive(state, CliSteps(args.repo, args.state_dir),
+                        save=lambda s: s.save(path))
+        except Exception as e:
+            _loop_notify(args, "failed", str(e))
+            raise
+        if state.phase in loop_.WAITING + loop_.FINAL:
+            _loop_notify(args, state.phase, state.reason)
         _loop_status(state)
 
 
@@ -1279,6 +1309,9 @@ def parser() -> argparse.ArgumentParser:
                     help="your ruling that an earlier round's acceptance test is wrong: stop "
                          "running it and evaluate again (works on a paused or stopped loop)")
     lp.add_argument("--why", help="with --drop-test: why (recorded)")
+    lp.add_argument("--notify", metavar="CMD",
+                    help="run CMD when the loop waits for you, ends or fails; the message "
+                         "is its last argument (default: $SEAM_LOOP_NOTIFY)")
     lp.add_argument("--stop", action="store_true", help="end the loop")
     lp.add_argument("--status", action="store_true", help="show the loop and exit")
     lp.add_argument("--workers", type=int, default=2)
