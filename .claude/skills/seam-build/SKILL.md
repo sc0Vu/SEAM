@@ -21,7 +21,7 @@ not to do the workers' job.
   them only when the user asks, and repeat the warning SEAM prints.
 - **Always set a budget** (`--budget-usd`). Ask the user for the ceiling if they
   gave none. A game or app with several milestones needs far more than the
-  default $5.
+  default of 5 USD.
 - **Do not add `--worker-network` on your own.** It gives code-writing agents
   the internet; only the user opts in. Research and vendored files need no flag.
 - Secrets come from env vars only (`CLAUDE_CODE_OAUTH_TOKEN` or
