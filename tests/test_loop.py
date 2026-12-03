@@ -495,3 +495,29 @@ def test_a_roadmap_given_while_escalations_are_open_is_kept(tmp_path, fake_steps
     assert cli.main([*base, "--roadmap", str(road)]) == 0
     saved = json.loads((tmp_path / "s" / "loop.json").read_text())
     assert saved["phase"] == "paused" and saved["roadmap"] == str(road)
+
+
+def test_a_goal_with_nothing_left_to_run_goes_to_evaluation(tmp_path, monkeypatch):
+    """A human cancelled the last unfinished tasks of a paused loop (the racing run,
+    2026-12-03): continuing must not call `seam run`, which refuses with "no
+    unfinished tasks", but evaluate, so the revision re-plans the cancelled work."""
+    from seam_merge.engine.states import State
+
+    class T:
+        def __init__(self, state):
+            self.id, self.state = 1, state
+
+    calls = []
+    monkeypatch.setattr(cli, "main", lambda argv: calls.append(argv) or 0)
+    steps = cli.CliSteps(tmp_path / "repo", tmp_path / "s")
+    s = L.LoopState(plan="/p/plan.json", goal="g", budget_usd=3.0, settings={
+        "name": "g", "workers": 2, "target": "main", "suite_cmd": "pytest", "image": "img"})
+    monkeypatch.setattr(steps, "_goal_tasks",
+                        lambda goal: [T(State.MERGED), T(State.CANCELLED)])
+    assert steps.run(s) == ([], "") and calls == []
+    L.after_run(s, [], "")
+    assert s.phase == L.EVALUATE
+    # an unfinished task still runs
+    monkeypatch.setattr(steps, "_goal_tasks", lambda goal: [T(State.OPEN)])
+    steps.run(s)
+    assert calls and calls[-1][0] == "run"

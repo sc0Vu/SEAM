@@ -19,6 +19,9 @@
   the goal.
 - **A `--roadmap`, `--grow` or `--vision` given to a loop paused on open
   escalations is now kept**; it was dropped.
+- **Cancelling the last unfinished tasks no longer breaks the loop**: continuing it
+  failed with "no unfinished tasks"; it now goes to evaluation, and the revision
+  re-plans the cancelled work.
 - **Notifications in seam-ui**: when a job finishes or fails while the page is open,
   a toast appears and, after "🔔 Notify me", a desktop notification; a failure says
   why, and clicking opens the job.

@@ -452,7 +452,15 @@ class CliSteps:
         return load_plan(state.plan).tasks
 
     def run(self, state: loop_.LoopState) -> tuple[list[int], str]:
+        """Run the goal's unfinished tasks. When the goal is loaded and every task is
+        merged or cancelled (a human cancelled the last unfinished ones), there is
+        nothing to run, and `seam run` would refuse: go straight to evaluation, which
+        reports the cancelled work as not done for the revision to re-plan."""
         s = state.settings
+        loaded = self._goal_tasks(state.goal)
+        if loaded and all(t.state in TERMINAL for t in loaded):
+            print(f"goal {state.goal!r}: every task is merged or cancelled; nothing to run")
+            return [], ""
         argv = ["run", "--repo", str(self.repo), "--state-dir", str(self.state_dir),
                 "--budget-usd", f"{state.run_budget():.4f}", "--workers", str(s["workers"]),
                 "--target", s["target"], "--suite-cmd", s["suite_cmd"],
