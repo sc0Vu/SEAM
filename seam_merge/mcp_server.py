@@ -463,7 +463,11 @@ def loop(cfg: Config, args: dict) -> str:
     repo = _repo(cfg, args)
     base = ["loop", "--repo", str(repo), *cfg.sandbox_args()]
     if action == "status":
-        return _cli(cfg, *base, "--status")
+        out = _cli(cfg, *base, "--status")
+        road = (cfg.state_dir / "roadmap.md").resolve()  # only one this server saved
+        if road.exists() and f"roadmap {road}" in out:
+            out += f"\n\n== roadmap ==\n{road.read_text()}"
+        return out
     if action == "stop":
         return _cli(cfg, *base, "--stop")
     if action not in ("continue", "approve"):

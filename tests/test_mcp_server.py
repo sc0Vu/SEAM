@@ -565,3 +565,21 @@ def test_loop_roadmap_and_grow_are_saved_and_passed_on(cfg, fake_jobs):
     text, failed = call(cfg, "loop", action="continue", roadmap="## Track\n## Boost\n")
     assert not failed and "--roadmap" in fake_jobs[-1]
     assert "Boost" in (cfg.state_dir / "roadmap.md").read_text()
+
+
+def test_loop_status_shows_the_servers_roadmap_for_editing(cfg, fake_jobs):
+    """seam-ui's "Add milestones…" prefills from this: only the server's own
+    roadmap.md is shown, never another file a CLI user named."""
+    road = (cfg.state_dir / "roadmap.md").resolve()
+    road.parent.mkdir(parents=True, exist_ok=True)
+    road.write_text("Vision.\n## Track\nlaps\n")
+    from seam_merge.coordinator import loop as L
+    s = L.LoopState(plan="p.json", goal="g", budget_usd=1, roadmap=str(road), phase=L.DONE,
+                    settings={"unsafe_host": "--unsafe-host" in cfg.sandbox_args()})
+    s.save(cfg.state_dir / "loop.json")
+    text, failed = call(cfg, "loop")
+    assert not failed, text
+    assert text.endswith("== roadmap ==\nVision.\n## Track\nlaps\n")
+    s.roadmap = "/elsewhere/road.md"
+    s.save(cfg.state_dir / "loop.json")
+    assert "== roadmap ==" not in call(cfg, "loop")[0]

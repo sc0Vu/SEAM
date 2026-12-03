@@ -11,6 +11,8 @@
   combined with `--grow`. The round cap now counts per milestone. MCP `loop_start`
   and `loop` take `roadmap` (text), `grow` and `vision`. Tested with scripted steps
   only; not yet run with real agents. Example: `examples/greeter/roadmap.md`.
+  seam-ui: "Add milestones…" on the loop panel opens the current roadmap to edit and
+  continue; roadmap and vision are text areas; Resume covers the `grow` phase.
 - **Notifications in seam-ui**: when a job finishes or fails while the page is open,
   a toast appears and, after "🔔 Notify me", a desktop notification; a failure says
   why, and clicking opens the job.

@@ -1472,6 +1472,11 @@ MCP: `loop_start` (a saved plan; budget capped by the server's limit) and `loop`
 Both take `roadmap` (Markdown text, which the server saves as
 `<state-dir>/roadmap.md`, so a client names no host path), `grow` (0-10) and
 `vision`. Growth without `auto` waits for approval, so it needs no launch flag.
+`loop` status appends the text of the server's own `roadmap.md` (never a file a CLI
+user named). seam-ui shows `roadmap` and `vision` as text areas, offers Resume in
+the `grow` phase, and "Add milestones…" in every phase but `stopped`: the loop form
+with `continue` and the current roadmap filled in, so editing it adds milestones and
+reopens a finished loop.
 `auto` is refused unless `seam-mcp` was launched with `--allow-loop-auto` (`seam-ui`
 passes it through): like `--unsafe-host`, unattended planning is the operator's
 choice at launch, never a client's. seam-ui shows the loop's round, phase and reason

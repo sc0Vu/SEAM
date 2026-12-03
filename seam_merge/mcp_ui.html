@@ -195,6 +195,9 @@ function inputFor(key, spec, value) {
       : value ? JSON.stringify(value, null, 2) : "" });
   }
   if (key === "notes" || key === "goal") return el("textarea", { rows: 4, value: value ?? "" });
+  if (key === "roadmap") return el("textarea", { rows: 12, value: value ?? "",
+    placeholder: "The product vision.\n\n## First milestone\nWhat it adds.\n\n## Next milestone\n..." });
+  if (key === "vision") return el("textarea", { rows: 3, value: value ?? "" });
   if (key === "stack") return el("textarea", { rows: 2, value: value ?? "",
     placeholder: "e.g. Python 3.12; pygame 2.6 (one per line, or ; separated)" });
   const num = types.includes("integer") || types.includes("number");
@@ -605,8 +608,15 @@ function loopPanel(text, extra) {
     textContent: "Continue (after ruling on escalations)", onclick: act("continue") }));
   // A loop in a working phase is either running now or stopped by a failed step,
   // which is saved: continuing retries that step (a running loop refuses a second).
-  if (["run", "evaluate", "revise", "amend"].includes(phase)) row.append(el("button", {
+  if (["run", "evaluate", "revise", "grow", "amend"].includes(phase)) row.append(el("button", {
     className: "primary", textContent: `Resume (retry ${phase})`, onclick: act("continue") }));
+  // Milestones can be added at any point but a stop: a finished loop reopens on them.
+  if (phase !== "stopped") {
+    const road = /\n== roadmap ==\n([\s\S]*)$/.exec(text);
+    row.append(el("button", { className: phase === "done" ? "primary" : "secondary",
+      textContent: "Add milestones…",
+      onclick: () => select("loop", { action: "continue", roadmap: road ? road[1] : "" }) }));
+  }
   if (!["done", "stopped"].includes(phase)) row.append(el("button", { className: "secondary",
     textContent: "Stop the loop", onclick: act("stop") }));
   extra.append(row);
