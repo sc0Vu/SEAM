@@ -223,6 +223,7 @@ def test_seam_loop_stop_and_sandbox_consistency(tmp_path, fake_steps, capsys):
     assert cli.main([*base, "--plan", EXAMPLES_PLAN]) == 0
     assert cli.main([*base, "--unsafe-host"]) == 1  # started without it
     assert "the same way" in capsys.readouterr().err
+    assert cli.main([*base, "--unsafe-host", "--status"]) == 0  # reading runs nothing
     assert cli.main([*base, "--stop"]) == 0
     assert "stopped: stopped by the human" in capsys.readouterr().out
     assert cli.main([*base, "--plan", EXAMPLES_PLAN]) == 0  # a stopped loop can be replaced

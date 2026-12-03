@@ -11,6 +11,9 @@
 - **Live task and job lists in seam-ui**: Tasks overview and Background jobs refresh
   every 5 s by themselves (on by default; paused in a background tab), keep your
   scroll position, show when they last updated, and stay out of the call history.
+- **`seam loop --status` works whatever the sandbox flag**: reading a loop started
+  with `--unsafe-host` from a page launched without it was refused ("continue it the
+  same way"); only continuing is.
 - **seam-ui's notification button shows its state**: "Notify me", "Notifications on"
   (click to send a test) or "Notifications blocked" (with how to unblock). Before, it
   vanished after one click whatever the answer, even when the prompt was dismissed,

@@ -601,13 +601,13 @@ def cmd_loop(args: argparse.Namespace) -> None:
             _loop_growth(state, args)
         else:
             state = loop_.LoopState.load(path)
+            if args.status:  # reading runs nothing: any sandbox flag may look
+                return _loop_status(state)
             if bool(state.settings.get("unsafe_host")) != bool(args.unsafe_host):
                 raise loop_.LoopError(
                     "this loop was started " + ("with" if state.settings.get("unsafe_host")
                                                 else "without")
                     + " --unsafe-host: continue it the same way")
-            if args.status:
-                return _loop_status(state)
             if args.stop:
                 loop_.stop(state)
                 state.save(path)
