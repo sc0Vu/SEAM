@@ -1447,7 +1447,10 @@ no-progress stop, a failing step leaving its phase to retry) and the commands ea
 step builds. Growth adds the phase `grow` (after a complete evaluation, when a
 roadmap or `--grow` is set): `next_milestone` closes the finished milestone, then
 drafts the next roadmap milestone, or a lead-chosen one while `grown < grow`, or
-ends the loop. The no-progress check and the round cap look only at the current
+ends the loop. A milestone is drafted with `plan --base --fresh-goal`: its goal
+(vision, milestone, proposals) replaces the base plan's goal text instead of being
+chained onto it as a fix revision's is, so the prompt does not grow with every
+milestone and only the current one reads as next. The no-progress check and the round cap look only at the current
 milestone's rounds. `--roadmap`, `--grow` and `--vision` may also be given when
 continuing a loop (`--auto` may not: it is fixed at start).
 

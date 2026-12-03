@@ -128,8 +128,9 @@ class Steps:
         self.log.append(("evaluate", s.goal))
         return self.evals.pop(0)
 
-    def revise(self, s, goal):
+    def revise(self, s, goal, fresh=False):
         self.log.append(("revise", goal))
+        self.fresh = getattr(self, "fresh", []) + [fresh]
         return f"r{s.round + 1}.json", 0.05
 
     def amend(self, s):
@@ -264,6 +265,9 @@ def test_cli_steps_run_the_ordinary_commands(tmp_path, monkeypatch):
     assert rev[rev.index("--base-goal") + 1] == "g"
     assert rev[rev.index("--goal") + 1] == "close the gaps"
     assert rev[rev.index("--budget-usd") + 1] == "0.8000" and cost == 0.07
+    assert "--fresh-goal" not in rev  # a fix revision extends the goal
+    steps.revise(s, "next milestone", fresh=True)
+    assert "--fresh-goal" in calls[-1]
     assert path == str(tmp_path / "s" / "plans" / "g-r2.json")
     s.pending = path
     assert steps.amend(s) == "g-r2"
@@ -389,6 +393,7 @@ def test_roadmap_milestones_are_planned_in_order_and_each_waits_for_approval():
     L.drive(s, steps, lambda s: None, log=lambda m: None)
     assert s.phase == L.DONE and "roadmap finished" in s.reason
     assert s.milestones_done == ["Track", "Animals"] and s.grown == 0
+    assert steps.fresh == [True, True]  # a milestone's goal does not chain the last one
 
 
 def test_milestones_added_while_the_loop_runs_are_picked_up_and_reopen_a_done_loop():
@@ -470,3 +475,4 @@ def test_seam_loop_roadmap_and_grow_flags(tmp_path, fake_steps, capsys):
     assert cli.main([*base, "--auto"]) == 1  # auto is fixed at start
     assert cli.main([*base, "--status"]) == 0
     assert "milestone" in capsys.readouterr().out
+

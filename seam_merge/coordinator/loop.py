@@ -307,8 +307,10 @@ class LoopSteps(Protocol):
     def evaluate(self, state: LoopState) -> dict:
         """`Evaluation.to_dict()` of the current plan plus `regression_tasks`."""
 
-    def revise(self, state: LoopState, revision_goal: str) -> tuple[str, float]:
-        """Draft the revised plan; return (its path, what planning cost)."""
+    def revise(self, state: LoopState, revision_goal: str,
+               fresh: bool = False) -> tuple[str, float]:
+        """Draft the revised plan; return (its path, what planning cost). `fresh`: the
+        goal replaces the plan's goal text rather than extending it (a new milestone)."""
 
     def amend(self, state: LoopState) -> str:
         """Replace the goal with `state.pending`; return the new goal id."""
@@ -340,7 +342,7 @@ def drive(state: LoopState, steps: LoopSteps, save: Callable[[LoopState], None],
             text = steps.roadmap(state) if state.roadmap else None
             goal = next_milestone(state, text)
             if goal is not None:
-                path, cost = steps.revise(state, goal)
+                path, cost = steps.revise(state, goal, fresh=True)
                 after_revise(state, path, cost)
         elif state.phase == AMEND:
             after_amend(state, steps.amend(state))

@@ -275,7 +275,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
     goal, decided, stack = plan_goal(args)
     base, goal_text, trimmed = None, goal, None
     if args.base:
-        full, goal_text = base_plan(Path(args.base), goal)
+        full, goal_text = base_plan(Path(args.base), goal, fresh=args.fresh_goal)
         trimmed = trim_against_store(args.state_dir, full, args.base_goal)
         base = trimmed.base
         merged = [t for t in full.tasks if t["key"] in {m.task for m in trimmed.merged}]
@@ -485,7 +485,8 @@ class CliSteps:
         out.write_text(json.dumps(ev.to_dict(), indent=2) + "\n")
         return ev.to_dict()
 
-    def revise(self, state: loop_.LoopState, revision_goal: str) -> tuple[str, float]:
+    def revise(self, state: loop_.LoopState, revision_goal: str,
+               fresh: bool = False) -> tuple[str, float]:
         s = state.settings
         out = self.state_dir / "plans" / f"{s['name']}-r{state.round + 1}.json"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -494,7 +495,8 @@ class CliSteps:
         self._main(["plan", "--repo", str(self.repo), "--state-dir", str(self.state_dir),
                     "--base", state.plan, "--base-goal", state.goal, "--goal", revision_goal,
                     "--out", str(out), "--budget-usd", f"{budget:.4f}", "--target", s["target"],
-                    "--suite-cmd", s["suite_cmd"], *self._sandbox(s), *self._model(s)],
+                    "--suite-cmd", s["suite_cmd"], *self._sandbox(s), *self._model(s),
+                    *(["--fresh-goal"] if fresh else [])],
                    "revising the plan")
         return str(out), float(json.loads(out.read_text()).get("cost_usd") or 0.0)
 
@@ -727,14 +729,16 @@ def _print_claims(claims, unprobed=()) -> None:
         print("  Check those statements against the code yourself, or re-plan.")
 
 
-def base_plan(path: Path, revision: str) -> tuple[Plan, str]:
+def base_plan(path: Path, revision: str, fresh: bool = False) -> tuple[Plan, str]:
     """The plan `seam plan --base` revises, validated like any plan, and the goal text
     for the revision: the base's own goal text (when it was a drafted plan) followed by
     the new instruction, so the written plan records the whole goal, not just the last
-    change to it."""
+    change to it. With `fresh` the new instruction stands alone: a loop milestone
+    carries its own vision and context, and chaining every earlier milestone onto it
+    would grow the prompt without bound and blur which milestone is next."""
     plan = load_plan(path)
     earlier = json.loads(path.read_text()).get("goal_text") or ""
-    if not isinstance(earlier, str) or not earlier.strip():
+    if fresh or not isinstance(earlier, str) or not earlier.strip():
         return plan, revision
     return plan, f"{earlier.strip()}\n\nRevision: {revision.strip()}"
 
@@ -1088,6 +1092,9 @@ def parser() -> argparse.ArgumentParser:
     pl.add_argument("--stack", help=STACK_HELP + " (replaces a decisions file's)")
     pl.add_argument("--base", metavar="PLAN",
                     help="revise this plan (e.g. one you edited) instead of starting over")
+    pl.add_argument("--fresh-goal", action="store_true",
+                    help="with --base: the goal replaces the base's goal text instead of "
+                         "extending it (the build loop uses it for a new milestone)")
     pl.add_argument("--base-goal", metavar="ID",
                     help="the goal id --base was loaded as, to leave out its merged tasks "
                          "(default: the plan's own goal)")

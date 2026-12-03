@@ -100,6 +100,8 @@ def test_a_revision_records_the_whole_goal_not_just_the_last_change(tmp_path):
     assert text == "Build a snow game.\n\nRevision: Add a README."
     # A hand-written plan has no goal text: the revision is the whole goal given.
     assert cli.base_plan(EXAMPLES / "case1.json", "Add a README.")[1] == "Add a README."
+    # A loop milestone stands alone: earlier goal text is not chained onto it.
+    assert cli.base_plan(drafted, "Next milestone.", fresh=True)[1] == "Next milestone."
 
 
 def _escalated_store(state):
