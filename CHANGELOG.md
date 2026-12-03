@@ -13,6 +13,12 @@
   only; not yet run with real agents. Example: `examples/greeter/roadmap.md`.
   seam-ui: "Add milestones…" on the loop panel opens the current roadmap to edit and
   continue; roadmap and vision are text areas; Resume covers the `grow` phase.
+- **Loop milestones are planned from a fresh goal** (`seam plan --fresh-goal`):
+  before, each milestone's goal was appended to every earlier one, so the prompt
+  grew with each milestone and the next one was blurred. Fix revisions still extend
+  the goal.
+- **A `--roadmap`, `--grow` or `--vision` given to a loop paused on open
+  escalations is now kept**; it was dropped.
 - **Notifications in seam-ui**: when a job finishes or fails while the page is open,
   a toast appears and, after "🔔 Notify me", a desktop notification; a failure says
   why, and clicking opens the job.
