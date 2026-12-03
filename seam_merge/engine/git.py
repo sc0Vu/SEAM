@@ -2,7 +2,8 @@
 
 Merges are built without touching any working tree: `merge-tree --write-tree` makes
 the merged tree, `commit-tree` the merge commit, and `update-ref` publishes it with a
-compare-and-swap. Hooks and fsmonitor are disabled on every call so no
+compare-and-swap. A rebase (`replay`) applies each commit's diff to a temporary index
+(`apply --cached`), never a checkout. Hooks and fsmonitor are disabled on every call so no
 repository-supplied code runs on the host (invariant 10).
 """
 
@@ -13,6 +14,7 @@ import os
 import re
 import subprocess
 import tarfile
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -63,6 +65,16 @@ class MergeTree:
 
     tree: str
     conflicts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Replay:
+    """Result of replaying a branch onto a base. `tip` is the last new commit, or None
+    if a commit did not apply (`conflicts` names its files) or the branch has a merge
+    commit, which a rebase cannot replay (`conflicts` is then empty)."""
+
+    tip: str | None
+    conflicts: tuple[str, ...] = ()
 
 
 class GitRepo:
@@ -128,6 +140,53 @@ class GitRepo:
         for p in parents:
             args += ["-p", p]
         return self._git(*args, env=self._identity_env())
+
+    def replay(self, base: str, branch: str, scratch: Path | None = None) -> Replay:
+        """Rebase `branch`'s own commits onto `base`, without a working tree: each
+        commit's diff from its parent is applied (`apply --cached --3way`) to a
+        temporary index holding the previous tree, then `commit-tree` with the
+        commit's own author, date and message; SEAM is the committer. No ref moves.
+        A branch already on `base` replays to its own tip unchanged."""
+        fork = self.merge_base(base, branch)
+        commits = self._git("rev-list", "--reverse", "--parents", f"{fork}..{branch}")
+        rows = [line.split() for line in commits.splitlines() if line]
+        if any(len(r) != 2 for r in rows):
+            return Replay(None)
+        if fork == self.rev_parse(base):
+            return Replay(self.rev_parse(branch))
+        tip = base
+        with tempfile.TemporaryDirectory(prefix="seam-replay-", dir=scratch) as d:
+            env = {"GIT_INDEX_FILE": str(Path(d) / "index")}
+            for commit, parent in rows:
+                self._git("read-tree", tip, env=env)
+                patch = self._run("diff", "--binary", "--full-index", "--no-renames",
+                                  parent, commit).stdout
+                if patch:
+                    proc = self._run("apply", "--cached", "--3way", "-", input=patch,
+                                     env=env)
+                    if proc.returncode != 0:
+                        files = self._run("diff", "--name-only", "--no-renames", parent,
+                                          commit).stdout.decode().split()
+                        return Replay(None, tuple(files))
+                tree = self._git("write-tree", env=env)
+                tip = self._recommit(commit, tree, tip)
+        return Replay(tip)
+
+    def _recommit(self, commit: str, tree: str, parent: str) -> str:
+        """`commit`'s author, date and message on `tree` with `parent`; SEAM commits."""
+        name, email, date = self._git("log", "-1", "--format=%an%x00%ae%x00%ad",
+                                      "--date=raw", commit).split("\x00")
+        message = self._run("log", "-1", "--format=%B", commit).stdout
+        env = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_AUTHOR_DATE": date,
+               "GIT_COMMITTER_NAME": SEAM_IDENTITY.name,
+               "GIT_COMMITTER_EMAIL": SEAM_IDENTITY.email}
+        proc = self._run("commit-tree", tree, "-p", parent, "-F", "-", input=message, env=env)
+        if proc.returncode != 0:
+            raise GitError(f"git commit-tree: {proc.stderr.decode().strip()}")
+        return proc.stdout.decode().strip()
+
+    def tree_of(self, commit: str) -> str:
+        return self._git("rev-parse", f"{commit}^{{tree}}")
 
     def export(self, commit: str, dest: Path) -> None:
         """Write `commit`'s files into `dest` — a plain tree, no `.git`, nothing for a
@@ -213,13 +272,18 @@ class GitRepo:
         else:
             self._git("worktree", "add", "-b", branch, str(path), start)
 
-    def delete_merged_branch(self, branch: str, into: str) -> bool:
-        """Delete `branch` if every commit on it is already in `into`; return whether
-        it was deleted. The ref is removed only if it has not moved meanwhile."""
+    def delete_merged_branch(self, branch: str, into: str,
+                             landed_as: str | None = None) -> bool:
+        """Delete `branch` if every commit on it is already in `into`, or if it was
+        rebased and `landed_as` (its replayed tip) is in `into`; return whether it was
+        deleted. The ref is removed only if it has not moved meanwhile."""
         if not self.has_branch(branch):
             return False
         sha = self.rev_parse(branch)
-        if not self.is_ancestor(sha, into):
+        landed = self.is_ancestor(sha, into) or (
+            landed_as is not None and self.has_commit(landed_as)
+            and self.is_ancestor(landed_as, into))
+        if not landed:
             return False
         return self._run("update-ref", "-d", f"refs/heads/{branch}", sha).returncode == 0
 

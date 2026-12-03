@@ -823,3 +823,21 @@ def test_a_loop_on_a_revision_plan_uses_the_goal_it_was_loaded_as(capsys):
     assert cli._loaded_goal_of("p/x-r2.json", "x", {"x", "x-r2"}, True) is None  # its own
     assert cli._loaded_goal_of("p/plan.json", "x", set(), False) is None  # a new plan
     assert cli._loaded_goal_of("p/x.json", "x", {"x"}, False) is None
+
+
+def test_the_loop_passes_its_merge_style_to_every_run_and_it_can_change(tmp_path,
+                                                                        monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "main", lambda argv: calls.append(argv) or 0)
+    steps = cli.CliSteps(tmp_path, tmp_path / "s")
+    monkeypatch.setattr(steps, "_goal_tasks", lambda goal: [])
+    s = L.LoopState(plan=EXAMPLES_PLAN, goal="g", budget_usd=5, settings={
+        "name": "g", "workers": 1, "target": "main", "suite_cmd": "pytest", "image": "img"})
+    steps.run(s)  # a loop started before the option existed merges as before
+    assert calls[-1][calls[-1].index("--merge-style") + 1] == "merge"
+    args = cli.parser().parse_args(["loop", "--repo", str(tmp_path), "--merge-style", "rebase"])
+    cli._loop_growth(s, args)
+    steps.run(s)
+    assert calls[-1][calls[-1].index("--merge-style") + 1] == "rebase"
+    cli._loop_growth(s, cli.parser().parse_args(["loop", "--repo", str(tmp_path)]))
+    assert s.settings["merge_style"] == "rebase"  # continuing without it keeps it

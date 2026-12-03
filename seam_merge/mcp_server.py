@@ -49,6 +49,7 @@ from seam_merge.coordinator.clarify import (
 )
 from seam_merge.coordinator.lead import plan_from_dict
 from seam_merge.engine.errors import SeamError
+from seam_merge.engine.merge import MERGE_STYLES
 from seam_merge.store.lock import active_writer
 
 SERVER_NAME = "seam"
@@ -450,7 +451,17 @@ def _loop_growth_args(cfg: Config, args: dict) -> list[str]:
         if not isinstance(vision, str) or not vision.strip():
             raise ToolError("vision must be non-empty text")
         out += ["--vision", vision]
-    return out
+    return out + _merge_style_args(args)
+
+
+def _merge_style_args(args: dict) -> list[str]:
+    """`merge_style` (merge or rebase) as the `--merge-style` flag; none if unset."""
+    style = args.get("merge_style")
+    if style is None:
+        return []
+    if style not in MERGE_STYLES:
+        raise ToolError(f"merge_style must be one of {', '.join(MERGE_STYLES)}")
+    return ["--merge-style", style]
 
 
 def loop_start(cfg: Config, args: dict) -> str:
@@ -669,7 +680,7 @@ def run(cfg: Config, args: dict) -> str:
     workers = args.get("workers", 2)
     if not isinstance(workers, int) or isinstance(workers, bool) or not 1 <= workers <= 8:
         raise ToolError("workers must be 1-8")
-    argv += ["--workers", str(workers)]
+    argv += ["--workers", str(workers), *_merge_style_args(args)]
     suite = args.get("suite_cmd")
     if suite is not None:
         if not isinstance(suite, str) or not suite.strip():
@@ -775,6 +786,11 @@ GROWTH = {
                             "(each waits for approval unless auto)"},
     "vision": {"type": "string", "description": "what the product is for (for grow)"}}
 
+MERGE_STYLE = {"merge_style": {"type": "string", "enum": list(MERGE_STYLES),
+                               "description": "merge (default): a merge commit per task; "
+                               "rebase: the task's commits replayed onto the target, "
+                               "linear history"}}
+
 TOOLS = [
     Tool("environment", "Where jobs run: seam, Python and Claude Code versions; the "
          "sandbox (engine running, image present, or UNSAFE host); which credential "
@@ -867,7 +883,7 @@ TOOLS = [
                          "max_rounds": {"type": "integer", "minimum": 1, "maximum": 10},
                          "auto": {"type": "boolean", "description": "skip approval "
                                   "(unmeasured; only if the server allows it)"},
-                         **GROWTH},
+                         **GROWTH, **MERGE_STYLE},
           "required": ["plan", "budget_usd"]}, loop_start),
     Tool("loop", "The build loop: action=status (default) shows the round, phase and "
          "why it waits; continue (after ruling on escalations, or a finished loop with "
@@ -875,7 +891,7 @@ TOOLS = [
          "continue/approve may replace the roadmap or raise grow.",
          {"properties": {**REPO, "action": {"type": "string",
                                             "enum": ["status", "continue", "approve", "stop"]},
-                         **GROWTH,
+                         **GROWTH, **MERGE_STYLE,
                          "drop_test": {"type": "string", "description": "with continue: your "
                                        "ruling that an earlier round's acceptance test "
                                        "(key@goal) is wrong; it stops running"},
@@ -905,6 +921,7 @@ TOOLS = [
          {"properties": {**REPO, **BUDGET, **TARGET,
                          "plan": {"type": "string", "description": "saved plan name"},
                          "workers": {"type": "integer", "minimum": 1, "maximum": 8},
+                         **MERGE_STYLE,
                          "suite_cmd": {"type": "string",
                                        "description": "the FULL test suite command"}},
           "required": ["budget_usd"]}, run),

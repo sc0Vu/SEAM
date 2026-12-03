@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`--merge-style rebase`** (run, loop; MCP `merge_style`; seam-ui). A task's own
+  commits are replayed onto the target instead of a merge commit, so history stays
+  linear. Both gates are unchanged: the full suite runs on the replayed tip, which is
+  what lands. A commit that does not replay escalates. A loop can switch style when
+  it continues. Default stays `merge`.
 - **Fix: a loop started on a revision plan re-planned merged work.** A loop's
   revision `plans/<goal-id>.json` keeps the first plan's goal inside, so a new loop on
   it without `--goal` looked for its tasks under the wrong goal. It now uses the goal

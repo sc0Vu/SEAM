@@ -293,7 +293,8 @@ file_scope[]  (module/dir-level globs this task may touch — see §5 on granula
 blocked_by[]  (task ids that must be merged first), priority,
 state, owner, branch, worktree_path, test_cmd,
 attempts (review/merge bounces so far), review_notes, diff,
-base_sha, merge_sha  (main before the merge; the merge commit — recorded before main
+base_sha, merge_sha  (main before the merge; the commit main moves to — the merge
+                      commit, or the replayed tip under rebase — recorded before main
                       moves, cleared on each new `take`; see §6 crash-safety),
 pending_scope[]  (globs of a denied scope request, kept while the task is `blocked`
                   so it is retried even after a restart; cleared when granted),
@@ -433,11 +434,19 @@ correctness/security red flags, (4) stayed in file_scope. → approve | changes_
 task in `merging` (next taken = priority desc, id asc) —
 1. trial-merge the branch onto current main with **no working tree**:
    `git merge-tree --write-tree`, then `commit-tree` → a two-parent merge commit
-   that no ref points at yet.
+   that no ref points at yet. With `--merge-style rebase` (run, loop; MCP
+   `merge_style`), the trial merge still checks for conflicts, and then the branch's
+   own commits are replayed onto main instead (`GitRepo.replay`): each commit's diff
+   is applied to a temporary index (`apply --cached --3way`), never a checkout, and
+   re-committed with its own author, date and message (SEAM the committer). History
+   stays linear, one commit per worker commit, no merge commit. A commit that does not
+   replay, or a branch holding a merge commit, escalates like a textual conflict.
+   (`merge-tree --merge-base` would do it in one call but needs git 2.40.)
 2. textual conflict → `needs_human`, always (v1). Disjoint file_scopes make one
    impossible between SEAM tasks, so a textual conflict means main changed outside
    SEAM — a human's call, not an auto-resolver's.
-3. **run the FULL test suite on the MERGED tree** in the sandbox (integration check —
+3. **run the FULL test suite on the MERGED tree** (under rebase: the replayed tip,
+   which is exactly what lands) in the sandbox (integration check —
    distinct from the reviewer's branch-level run). The tree is `git archive`d into a
    temp dir — a plain copy with no `.git`, so the sandboxed suite can't reach the repo.
 4. green → publish (below), mark merged, wake lead; red or timed out → `needs_human`
@@ -475,12 +484,13 @@ a semantic conflict between the task and the target.
 **The target branch must not be checked out** in any working tree: moving a checked-out
 branch's ref leaves that tree's files stale. The engine refuses (`TargetCheckedOut`);
 run SEAM against a dedicated clone of the real repo.
-Crash-safety: the merge commit is built off main on a throwaway ref and the suite runs
+Crash-safety: the merge commit (or replayed tip) is built off main on no ref and the suite runs
 on it there; main is never touched until both gates have passed. Publishing is then:
 (a) record `base_sha`/`merge_sha` on the task, (b) compare-and-swap main from
 `base_sha` to `merge_sha` (`git update-ref`), (c) mark `merged`. A crash can leave the
 task `merging` at any point; on restart (`TaskStore.recover_merging`):
-- `merge_sha` is on main → the crash fell between (b) and (c). Main only moved after
+- `merge_sha` is on main (an ancestor check, so it holds for a replayed tip too) →
+  the crash fell between (b) and (c). Main only moved after
   the full suite passed, so both gates were met: finish it as `merged`. Rolling it
   back would discard a verified merge and move main backwards.
 - otherwise → main was never moved: requeue to `queued_for_merge`.

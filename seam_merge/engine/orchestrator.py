@@ -337,8 +337,10 @@ class Orchestrator:
             if task.state is State.MERGED and task.worktree_path:
                 self.repo.remove_worktree(Path(task.worktree_path))
                 # Its commits are in the target now (and the trailers name the task),
-                # so the branch is only clutter. Escalated tasks keep theirs.
-                self.repo.delete_merged_branch(task.branch or "", self.target)
+                # so the branch is only clutter. Escalated tasks keep theirs. A rebased
+                # branch landed as copies of its commits: merge_sha is their tip.
+                self.repo.delete_merged_branch(task.branch or "", self.target,
+                                               landed_as=task.merge_sha)
             if task.state is State.QUEUED_FOR_MERGE:
                 if task.id in retried:
                     return

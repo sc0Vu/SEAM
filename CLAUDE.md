@@ -113,6 +113,7 @@ seam clarify --repo <clone> --goal "<prose>" --out <d.json>  # open decisions fi
 seam plan --repo <clone> --goal "<prose>" --out <plan.json>  # LLM drafts a plan
 seam plan --repo <clone> --decisions <d.json> --out <plan.json>  # plan to the answers
 seam run --repo <clone> --plan <plan.json>  # launch a team on a reviewed plan
+seam run|loop ... --merge-style rebase      # linear history, no merge commits
 seam add-goal --plan <plan.json>            # load a plan without running
 seam status                                 # task states, merge queue, escalations
 seam inspect --task <id>                    # one task's branch, diff, review notes

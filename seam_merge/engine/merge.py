@@ -4,6 +4,9 @@ For the one task in the `merging` slot: trial-merge its branch onto the current 
 off to the side, run the FULL suite on the merged tree in the sandbox, and only if it
 is green, publish by moving the target with a compare-and-swap. Any textual conflict
 or red suite escalates to `needs_human`; nothing is ever auto-resolved (invariant 9).
+
+Two styles publish the same checks: `merge` (a merge commit per task) and `rebase`
+(the task's own commits replayed onto the target, so history stays linear).
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ from seam_merge.sandbox.base import RunResult, Sandbox
 from seam_merge.store.sqlite import TaskStore
 
 _OUTPUT_TAIL = 4000
+MERGE_STYLES = ("merge", "rebase")
 
 
 _PYTEST_NO_TESTS = 5  # pytest's exit code when it collected no tests
@@ -77,6 +81,11 @@ class MergeEngine:
     - invariant 10: the suite runs in the sandbox on an exported copy of the tree;
     - invariant 12: the target moves only after both gates, as one CAS, with the merge
       commit recorded first, so `recover` can always settle an interrupted merge.
+
+    `merge_style` "rebase" publishes the task's commits replayed onto the target
+    instead of a merge commit; the suite then runs on the replayed tip, which is what
+    lands, and its sha is what is recorded first. A commit that does not replay
+    escalates like a textual conflict.
     """
 
     def __init__(
@@ -88,7 +97,11 @@ class MergeEngine:
         target: str = "main",
         suite_timeout: float = 1800,
         scratch: Path | None = None,
+        merge_style: str = "merge",
     ) -> None:
+        if merge_style not in MERGE_STYLES:
+            raise ValueError(f"merge_style must be one of {MERGE_STYLES}, not {merge_style!r}")
+        self.merge_style = merge_style
         self.store = store
         self.repo = repo
         self.sandbox = sandbox
@@ -168,12 +181,25 @@ class MergeEngine:
                 f"{self.target} in: {', '.join(trial.conflicts)}. Scopes are disjoint, so "
                 f"{self.target} changed outside SEAM; a human must reconcile."
             )
-        merge_sha = self.repo.commit_tree(
-            trial.tree,
-            [base, branch],
-            f"Merge task {task.id}: {task.spec.description}\n\nSEAM-Task: {task.id}\n"
-            f"SEAM-Worker: {task.owner}",
-        )
+        if self.merge_style == "rebase":
+            replay = self.repo.replay(base, branch, self.scratch)
+            if replay.tip is None:
+                if not replay.conflicts:
+                    return _Escalate(
+                        "the branch has a merge commit, which a rebase cannot replay; a "
+                        "human must reconcile it (or merge it with --merge-style merge)")
+                return _Escalate(
+                    f"a commit of the task does not replay onto {self.target} in: "
+                    f"{', '.join(replay.conflicts)}. Scopes are disjoint, so "
+                    f"{self.target} changed outside SEAM; a human must reconcile.")
+            merge_sha = replay.tip
+        else:
+            merge_sha = self.repo.commit_tree(
+                trial.tree,
+                [base, branch],
+                f"Merge task {task.id}: {task.spec.description}\n\nSEAM-Task: {task.id}\n"
+                f"SEAM-Worker: {task.owner}",
+            )
         with tempfile.TemporaryDirectory(prefix="seam-merge-", dir=self.scratch) as d:
             self.repo.export(merge_sha, Path(d))
             result = self.sandbox.run(self.suite_cmd, Path(d), self.suite_timeout)

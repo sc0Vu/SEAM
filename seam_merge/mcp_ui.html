@@ -273,8 +273,11 @@ function setupMenu() {
 function inputFor(key, spec, value) {
   const types = [].concat(spec.type || "string");
   if (spec.enum) {  // e.g. the repos the server allows: choose, don't type
-    const sel = el("select", {}, spec.enum.map((v) => el("option", { value: v, textContent: v })));
-    sel.value = value ?? spec.default ?? spec.enum[0];
+    // An optional choice with no default (merge_style) may be left unset: a loop
+    // continued without it keeps the style it has.
+    const unset = key === "merge_style" ? [el("option", { value: "", textContent: "(unchanged)" })] : [];
+    const sel = el("select", {}, [...unset, ...spec.enum.map((v) => el("option", { value: v, textContent: v }))]);
+    sel.value = value ?? spec.default ?? (unset.length ? "" : spec.enum[0]);
     return sel;
   }
   if (types.includes("boolean")) {

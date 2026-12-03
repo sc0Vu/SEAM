@@ -215,3 +215,24 @@ def test_an_empty_repository(tmp_path):
     out.mkdir()
     g.export(g.rev_parse("main"), out)  # an empty tree: nothing written, no error
     assert list(out.iterdir()) == []
+
+
+def test_replay_carries_binary_files_deletions_and_modes(tmp_path):
+    """A rebase without a working tree must reproduce every kind of change exactly:
+    the replayed tip's tree equals what a merge would have produced."""
+    repo = make_repo(tmp_path, {"a.txt": "a\n", "gone.txt": "bye\n", "run.sh": "echo\n"})
+    wt = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", "-b", "task", str(wt), "main")
+    (wt / "img.bin").write_bytes(bytes(range(256)) * 4)
+    (wt / "gone.txt").unlink()
+    (wt / "run.sh").chmod(0o755)
+    commit_files(wt, {"a.txt": "a2\n"}, "mixed change")
+    git(repo, "worktree", "remove", "--force", str(wt))
+    branch_with(repo, "moved", {"other.txt": "o\n"})
+    g = GitRepo(repo)
+    base = g.rev_parse("moved")
+    out = g.replay(base, "task", tmp_path)
+    assert out.tip and out.conflicts == ()
+    assert g.tree_of(out.tip) == g.merge_tree(base, "task").tree
+    assert git(repo, "rev-list", "--parents", "-n1", out.tip).split()[1:] == [base]
+    assert g.rev_parse("refs/heads/moved") == base  # no ref moved

@@ -157,6 +157,7 @@ and free the branch: `git commit --allow-empty -m "initial commit" && git checko
 | `seam plan --repo R --base plan.json --goal "…" --out plan2.json` | revise an existing plan (e.g. one you edited) instead of starting over: keeps its tasks unless the goal needs them changed, adds what it asks for, and lists every task removed, changed or added. With `--out` the same file as `--base`, it revises in place and keeps the old version as `plan.prev.json`. The goal is added to the base's goal text; `--fresh-goal` makes it replace that text instead (the build loop does this for each new milestone) |
 | `seam run --repo R --plan plan.json` | load the plan and run the team until nothing more can progress |
 | `seam run --repo R` | resume the tasks already in the state dir |
+| `seam run ... --merge-style rebase` | land each task as its own commits replayed onto the target (linear history, no merge commit); the full suite runs on exactly that. Also on `loop` (changeable when it continues) and MCP `merge_style`. Default `merge` |
 | `seam run ... --worker-network` | UNSAFE, opt-in: workers can reach the internet and use web search and fetch (warned every launch; also on `loop`, `seam-mcp`, `seam-ui`, never settable by a client) |
 | `seam add-goal --plan plan.json` | load a plan without running it |
 | `seam evaluate --repo R --plan plan.json [--out e.json]` | judge a plan on the merged target: each merged task's acceptance test runs there in the sandbox; lists what is broken, not done or unchecked, plus untested tasks and workers' proposals (no model calls) |

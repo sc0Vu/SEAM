@@ -246,3 +246,114 @@ def test_baseline_of_a_project_with_no_tests_yet(env, suite, exit_code, timed_ou
     else:
         with pytest.raises(BaselineFailed):
             engine.require_green_baseline()
+
+
+# -- merge style "rebase": the task's own commits replayed, linear history (doc §6) -------
+
+@pytest.fixture
+def rebase_env(tmp_path):
+    repo = make_repo(tmp_path, {"lib.py": LIB, "app.py": "from lib import greet\n"})
+    store = TaskStore(tmp_path / "seam.sqlite")
+    engine = MergeEngine(store, GitRepo(repo), ImportCheckSandbox(), suite_cmd="pytest",
+                         scratch=tmp_path, merge_style="rebase")
+    yield repo, store, engine
+    store.close()
+
+
+def fmt(repo, rev, f):
+    return git(repo, "log", "-1", f"--format={f}", rev)
+
+
+def test_rebase_lands_the_tasks_commits_with_no_merge_commit(rebase_env):
+    """Case 1 under rebase: both tasks land, main stays linear, each commit keeps its
+    author and message, SEAM commits, and what was recorded is what main points at."""
+    repo, store, engine = rebase_env
+    before = git(repo, "rev-parse", "main")
+    a = approved_task(store, repo, "seam/a", ["feature_a.py"], {"feature_a.py": "A = 1\n"})
+    b = approved_task(store, repo, "seam/b", ["feature_b.py"], {"feature_b.py": "B = 1\n"})
+    assert engine.merge_next().state is State.MERGED
+    done = engine.merge_next()
+    assert done.state is State.MERGED and done.id == b.id
+    assert {"feature_a.py", "feature_b.py"} <= main_files(repo)
+    assert git(repo, "rev-list", "--merges", "main") == ""
+    assert git(repo, "rev-list", "--count", f"{before}..main") == "2"
+    assert done.merge_sha == git(repo, "rev-parse", "main")  # recover() settles on this
+    assert git(repo, "rev-parse", "main~1") == store.get(a.id).merge_sha
+    assert fmt(repo, "main", "%s|%an|%cn") == "work on seam/b|t|SEAM merge engine"
+    # b was branched before a landed: replayed onto it, so it is not b's own commit.
+    assert git(repo, "rev-parse", "main") != git(repo, "rev-parse", "seam/b")
+
+
+def test_rebase_replays_every_commit_of_a_reworked_branch(rebase_env):
+    repo, store, engine = rebase_env
+    approved_task(store, repo, "seam/x", ["x.py"], {"x.py": "X = 1\n"})
+    wt = repo.parent / "wt-x2"
+    git(repo, "worktree", "add", "-q", str(wt), "seam/x")
+    commit_files(wt, {"x.py": "X = 2\n"}, "rework x")
+    git(repo, "worktree", "remove", "--force", str(wt))
+    branch_with(repo, "other", {"other.py": "O = 1\n"})  # main moves first
+    git(repo, "update-ref", "refs/heads/main", "other")
+    assert engine.merge_next().state is State.MERGED
+    assert git(repo, "log", "--format=%s", "-3", "main").splitlines() == [
+        "rework x", "work on seam/x", "work on other"]
+    assert git(repo, "show", "main:x.py") == "X = 2"
+
+
+def test_rebase_escalates_a_semantic_conflict_and_leaves_main(rebase_env):
+    """Case 2 under rebase: the suite runs on the replayed tip; red -> needs_human."""
+    repo, store, engine = rebase_env
+    approved_task(store, repo, "seam/rename", ["lib.py"],
+                  {"lib.py": "def salute():\n    return 'hi'\n"})
+    before = git(repo, "rev-parse", "main")
+    task = engine.merge_next()
+    assert task.state is State.NEEDS_HUMAN and "semantic conflict" in task.review_notes
+    assert git(repo, "rev-parse", "main") == before
+
+
+def test_rebase_escalates_a_commit_that_does_not_replay(rebase_env):
+    """The branch's net change merges clean, but its first commit conflicts with a
+    change made to main outside SEAM: never resolved by SEAM, so a human decides."""
+    repo, store, engine = rebase_env
+    approved_task(store, repo, "seam/y", ["lib.py"],
+                  {"lib.py": "def greet():\n    return 'yo'\n"})
+    wt = repo.parent / "wt-y2"
+    git(repo, "worktree", "add", "-q", str(wt), "seam/y")
+    commit_files(wt, {"lib.py": LIB}, "undo")  # net: lib.py unchanged
+    git(repo, "worktree", "remove", "--force", str(wt))
+    branch_with(repo, "outside", {"lib.py": "def greet():\n    return 'hey'\n"})
+    git(repo, "update-ref", "refs/heads/main", "outside")
+    before = git(repo, "rev-parse", "main")
+    task = engine.merge_next()
+    assert task.state is State.NEEDS_HUMAN
+    assert "does not replay" in task.review_notes and "lib.py" in task.review_notes
+    assert git(repo, "rev-parse", "main") == before
+
+
+def test_rebase_refuses_a_branch_with_a_merge_commit(rebase_env):
+    repo, store, engine = rebase_env
+    approved_task(store, repo, "seam/m", ["m.py"], {"m.py": "M = 1\n"})
+    branch_with(repo, "side", {"side.py": "S = 1\n"})
+    wt = repo.parent / "wt-m2"
+    git(repo, "worktree", "add", "-q", str(wt), "seam/m")
+    git(wt, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    git(repo, "worktree", "remove", "--force", str(wt))
+    task = engine.merge_next()
+    assert task.state is State.NEEDS_HUMAN and "merge commit" in task.review_notes
+
+
+def test_a_rebased_branch_is_deleted_once_its_copy_landed(rebase_env):
+    repo, store, engine = rebase_env
+    branch_with(repo, "other", {"other.py": "O = 1\n"})
+    t = approved_task(store, repo, "seam/z", ["z.py"], {"z.py": "Z = 1\n"})
+    git(repo, "update-ref", "refs/heads/main", "other")
+    done = engine.merge_next()
+    g = GitRepo(repo)
+    assert not g.delete_merged_branch("seam/z", "main")  # its own commit is not on main
+    assert g.delete_merged_branch("seam/z", "main", landed_as=done.merge_sha)
+    assert not g.has_branch("seam/z") and t.id == done.id
+
+
+def test_an_unknown_merge_style_is_refused(env):
+    repo, store, sandbox, _ = env
+    with pytest.raises(ValueError, match="merge_style"):
+        MergeEngine(store, GitRepo(repo), sandbox, suite_cmd="pytest", merge_style="squash")

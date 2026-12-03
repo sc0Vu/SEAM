@@ -626,3 +626,12 @@ def test_worker_network_is_fixed_at_launch_and_reaches_only_runs_and_loops(cfg, 
     assert "--worker-network" not in fake_jobs[-1]  # the planner never gets it
     tools = M.handle(cfg, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
     assert not any("worker_network" in t["inputSchema"].get("properties", {}) for t in tools)
+
+
+def test_merge_style_reaches_runs_and_loops_and_only_its_two_values(cfg, fake_jobs):
+    assert not call(cfg, "run", budget_usd=1, merge_style="rebase")[1]
+    assert fake_jobs[-1][fake_jobs[-1].index("--merge-style") + 1] == "rebase"
+    assert not call(cfg, "run", budget_usd=1)[1]
+    assert "--merge-style" not in fake_jobs[-1]  # the CLI's default: merge
+    text, failed = call(cfg, "run", budget_usd=1, merge_style="squash")
+    assert failed and "merge_style" in text

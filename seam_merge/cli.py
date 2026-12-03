@@ -41,7 +41,7 @@ from seam_merge.coordinator.revision import TrimmedBase, trim_base
 from seam_merge.deps import VENDOR_TYPE, pin_vendor, verify
 from seam_merge.engine.errors import SeamError
 from seam_merge.engine.git import GitRepo, Identity
-from seam_merge.engine.merge import MergeEngine
+from seam_merge.engine.merge import MERGE_STYLES, MergeEngine
 from seam_merge.engine.orchestrator import Orchestrator
 from seam_merge.engine.scope import scopes_overlap
 from seam_merge.engine.states import TERMINAL, State
@@ -517,7 +517,8 @@ class CliSteps:
                 "--budget-usd", f"{state.run_budget():.4f}", "--workers", str(s["workers"]),
                 "--target", s["target"], "--suite-cmd", s["suite_cmd"],
                 *self._sandbox(s), *self._model(s, reviewer=True),
-                *(["--worker-network"] if s.get("worker_network") else [])]
+                *(["--worker-network"] if s.get("worker_network") else []),
+                "--merge-style", s.get("merge_style", "merge")]
         if not self._goal_tasks(state.goal):
             argv += ["--plan", state.plan, "--goal", state.goal]
         self._main(argv, "the run")
@@ -670,7 +671,8 @@ def _loop_status(state: loop_.LoopState) -> None:
     print(f"  goal {state.goal}; plan {state.plan}"
           + (f"; pending {state.pending}" if state.pending else ""))
     print(f"  budget ${state.budget_usd:.2f} (planning ${state.planning_usd:.2f}); "
-          f"rounds cap {state.max_rounds}; " + ("AUTO" if state.auto else "approval each round"))
+          f"rounds cap {state.max_rounds}; " + ("AUTO" if state.auto else "approval each round")
+          + f"; merge style {state.settings.get('merge_style', 'merge')}")
     if state.roadmap or state.grow:
         print(f"  milestone {state.milestone or '(starting plan)'}; done "
               f"{state.milestones_done or 'none'}"
@@ -712,8 +714,9 @@ def _loop_notify(args: argparse.Namespace, phase: str, reason: str) -> None:
 
 
 def _loop_growth(state: loop_.LoopState, args: argparse.Namespace) -> None:
-    """Apply --roadmap, --grow and --vision (at start, or to a loop in progress: the
-    roadmap can be attached or replaced, and the grow cap raised, at any time)."""
+    """Apply --roadmap, --grow, --vision and --merge-style (at start, or to a loop in
+    progress: the roadmap can be attached or replaced, the grow cap raised, and the
+    merge style changed for the next run, at any time)."""
     if args.roadmap:
         path = Path(args.roadmap).expanduser().resolve()
         try:
@@ -727,6 +730,8 @@ def _loop_growth(state: loop_.LoopState, args: argparse.Namespace) -> None:
         state.grow = args.grow
     if args.vision:
         state.vision = args.vision
+    if args.merge_style:
+        state.settings["merge_style"] = args.merge_style
     if state.auto and state.grow > state.grown:
         print(GROW_AUTO_WARNING, file=sys.stderr)
 
@@ -1087,7 +1092,7 @@ def _run(args: argparse.Namespace) -> None:
     store = _store(args.state_dir)
     scratch = args.state_dir / "tmp"
     merger = MergeEngine(store, repo, tests, suite_cmd=args.suite_cmd,
-                         target=args.target, scratch=scratch)
+                         target=args.target, scratch=scratch, merge_style=args.merge_style)
     # Before anything is loaded or spent: nothing can merge into a red target.
     print(f"checking the full suite on {args.target} before any agent runs...")
     if merger.require_green_baseline().exit_code != 0:
@@ -1416,6 +1421,9 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--goal")
     r.add_argument("--target", default="main")
     r.add_argument("--workers", type=int, default=2, help="workers per task type")
+    r.add_argument("--merge-style", choices=MERGE_STYLES, default="merge",
+                   help="merge: a merge commit per task; rebase: the task's commits "
+                        "replayed onto the target, linear history (doc §6)")
     r.add_argument("--budget-usd", type=float, default=5.0, help="ceiling for the goal")
     r.add_argument("--run-budget-usd", type=float, default=1.0, help="ceiling per worker run")
     r.add_argument("--token-cap", type=int, default=2_000_000,
@@ -1502,6 +1510,9 @@ def parser() -> argparse.ArgumentParser:
     lp.add_argument("--stop", action="store_true", help="end the loop")
     lp.add_argument("--status", action="store_true", help="show the loop and exit")
     lp.add_argument("--workers", type=int, default=2)
+    lp.add_argument("--merge-style", choices=MERGE_STYLES,
+                    help="merge (default) or rebase, for every run of the loop; can be "
+                         "changed when the loop continues")
     lp.add_argument("--target", default="main")
     lp.add_argument("--suite-cmd", default=DEFAULT_SUITE_CMD)
     lp.add_argument("--image", default=DEFAULT_IMAGE)
