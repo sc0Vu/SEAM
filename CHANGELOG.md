@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **seam-ui "Start here"**: the page now opens on a guide for newcomers: the five
+  steps from an idea to merged code, a glossary, and the next thing to do (a task
+  waiting for your ruling, a running job, a loop waiting for approval, ...). Tools
+  are listed under plain labels (e.g. "Start building", with `loop_start` below).
+  Each menu group folds (click its heading), ☰ hides the whole menu, and both are
+  remembered; the open tool's group always unfolds.
+- **Live task and job lists in seam-ui**: Tasks overview and Background jobs refresh
+  every 5 s by themselves (on by default; paused in a background tab), keep your
+  scroll position, show when they last updated, and stay out of the call history.
 - **`seam loop` grows past a complete plan**: `--roadmap road.md` builds your
   milestones (each `## title`) in order after the plan is complete. The file is
   re-read at every milestone, so you can add features while the loop runs, and a

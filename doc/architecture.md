@@ -1169,7 +1169,11 @@ scratch venv; it is not a SEAM dependency.
 `seam-mcp` as a child, passes the launch limits through unchanged, and forwards each
 call over stdio, one at a time. So everything above (limits, refusals, locking) applies
 to the page unchanged, and the page tests the server itself. It is a developer tool,
-not the product UI the current milestone (CLAUDE.md) defers. Unlike `seam-mcp` it opens a port, so:
+not the product UI the current milestone (CLAUDE.md) defers. Its "Start here" view
+(2026-12-03) is a guide over the same tools for someone new to SEAM: the steps in plain
+words, a glossary, and the next action read from `loop`, `status` and `list_jobs`
+(a task in `needs_human` first, then a running job, then the loop's phase). It calls
+nothing the forms do not, and starts nothing by itself. Unlike `seam-mcp` it opens a port, so:
 it binds 127.0.0.1 only; each API call must carry a random per-launch token in an
 `X-Seam-Token` header (a cross-site page cannot set it without a CORS preflight the
 page never grants); and the Host header must name the loopback address, which blocks

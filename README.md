@@ -274,7 +274,12 @@ credential in the shell you start the client from; don't put it in the MCP confi
 (e.g. Claude Code's Remote Control).
 
 **Try the tools by hand: `seam-ui`.** A local web page that starts the real `seam-mcp`
-and drives it over stdio, as an MCP client would. It has a form for every tool, a plan
+and drives it over stdio, as an MCP client would. It opens on **Start here**: the five
+steps from an idea to merged code in plain words (describe, answer, review the plan,
+build, watch and decide), a glossary, and the one thing to do next, worked out from
+the loop, the tasks and the jobs (a task waiting for your ruling comes first). Every
+tool is listed under a plain label with its code name below; menu groups fold, and ☰
+hides the menu. It has a form for every tool, a plan
 editor (show a plan, edit it by hand or have Claude revise it in place, validate and
 save, then run it), a decisions form (answer what `clarify` asked, then draft a plan
 from the answers), ruling buttons on

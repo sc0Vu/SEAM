@@ -74,6 +74,20 @@ def test_tools_come_from_the_real_server(ui):
     assert body["server"]["serverInfo"]["name"] == "seam"
 
 
+def test_every_tool_has_a_plain_label_and_no_label_names_a_missing_tool(ui):
+    """The "Start here" page and the nav speak plain words (LABELS); a tool added to
+    the server without one would show only its code name to a newcomer."""
+    import re
+    port, _ = ui
+    page = request(port, "GET", "/", token=None)[1].decode()
+    block = re.search(r"const LABELS = \{(.*?)\};", page, re.S).group(1)
+    labelled = set(re.findall(r"(\w+): \"", block))
+    names = {t["name"] for t in json.loads(request(port, "GET", "/api/tools")[1])["tools"]}
+    assert labelled <= names, labelled - names
+    assert names - labelled == set(), names - labelled
+    assert "Start here" in page
+
+
 def test_status_reaches_the_state_dir(ui):
     port, _ = ui
     res = call(port, "status")

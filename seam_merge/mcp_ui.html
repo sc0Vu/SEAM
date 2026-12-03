@@ -79,6 +79,26 @@ pre.out.error { background: var(--err-bg); color: var(--err); }
   font-family: ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
 .history li.bad { color: var(--err); }
+nav h2.fold { cursor: pointer; user-select: none; display: flex; justify-content: space-between; }
+nav h2.fold::after { content: "▾"; font-size: 14px; line-height: 1; }
+nav h2.fold.closed::after { content: "▸"; }
+nav .group.closed { display: none; }
+.layout.nonav { grid-template-columns: 1fr; }
+.layout.nonav nav { display: none; }
+nav .tool { display: block; font-size: 10px; color: var(--muted); font-family: ui-monospace, Menlo, monospace; }
+nav button.active .tool { color: inherit; opacity: .8; }
+nav button.home { font-weight: 600; }
+.next { border-left: 4px solid var(--accent); background: var(--code-bg); border-radius: 6px;
+  padding: 10px 12px; margin-bottom: 14px; }
+.next.attn { border-left-color: var(--warn); background: var(--warn-bg); }
+.next b { display: block; margin-bottom: 4px; }
+.steps { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 10px; }
+.step { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.step .n { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.step h4 { margin: 2px 0 4px; font-size: 14px; }
+.step p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+dl.glossary { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: 13px; margin: 0; }
+dl.glossary dt { font-weight: 600; } dl.glossary dd { margin: 0; color: var(--muted); }
 @media (max-width: 720px) {
   .layout { grid-template-columns: 1fr; }
   nav { border-right: 0; border-bottom: 1px solid var(--line); }
@@ -87,11 +107,12 @@ pre.out.error { background: var(--err-bg); color: var(--err); }
 </style>
 </head>
 <body>
-<header><h1>SEAM Console</h1><span class="meta" id="meta">connecting…</span>
+<header><button id="menu" class="secondary" title="Show or hide the menu"
+  aria-label="Show or hide the menu" style="padding:3px 9px">☰</button><h1>SEAM Console</h1><span class="meta" id="meta">connecting…</span>
   <button id="notify" class="secondary" style="margin-left:auto" hidden>🔔 Notify me</button></header>
 <div id="toasts" aria-live="polite"></div>
 <div id="env" class="envbar"></div>
-<div class="layout">
+<div class="layout" id="layout">
   <nav id="nav"></nav>
   <main>
     <div id="fatal"></div>
@@ -110,12 +131,22 @@ pre.out.error { background: var(--err-bg); color: var(--err); }
 // diffs, notes and plans are agent-written text.
 const TOKEN = new URLSearchParams(location.hash.slice(1)).get("token") || "";
 const GROUPS = [
-  ["Observe", ["status", "list_jobs", "job", "inspect", "environment"]],
-  ["Plan", ["list_plans", "clarify", "show_decisions", "answer_decisions", "draft_plan", "show_plan",
-            "save_plan"]],
-  ["Execute", ["run", "evaluate", "loop_start", "loop", "amend"]],
-  ["Rulings", ["resolve", "rework", "rereview", "cancel"]],
+  ["1 · Plan", ["clarify", "show_decisions", "answer_decisions", "draft_plan", "list_plans",
+                "show_plan", "save_plan"]],
+  ["2 · Build", ["loop_start", "loop", "run", "evaluate", "amend"]],
+  ["3 · Watch", ["status", "list_jobs", "job", "inspect", "worker_log", "environment"]],
+  ["Your rulings", ["resolve", "rework", "rereview", "cancel"]],
 ];
+// Plain words for each tool; the tool's own name stays visible under it.
+const LABELS = {
+  clarify: "Describe your idea", show_decisions: "Open questions", answer_decisions: "Answer questions",
+  draft_plan: "Draft a plan", list_plans: "Saved plans", show_plan: "Open a plan", save_plan: "Save a plan",
+  loop_start: "Start building", loop: "Build loop: status & next", run: "Run a plan once",
+  evaluate: "Check finished work", amend: "Change direction",
+  status: "Tasks overview", list_jobs: "Background jobs", job: "One job's log", inspect: "One task in detail",
+  environment: "Setup check", worker_log: "A worker's transcript",
+  resolve: "Accept as is", rework: "Send back with notes", rereview: "Review again", cancel: "Cancel a task",
+};
 const SPENDS = new Set(["draft_plan", "run", "clarify", "loop_start"]);
 const RULINGS = new Set(["resolve", "rework", "rereview", "cancel", "amend"]);
 const JOB_DECISIONS = {};  // clarify job id -> the decisions name it writes
@@ -142,13 +173,13 @@ async function api(path, body) {
   return data;
 }
 
-async function call(name, args) {
+async function call(name, args, { quiet = false } = {}) {
   const t0 = performance.now();
   let res;
   try { res = await api("/api/call", { name, arguments: args }); }
   catch (e) { res = { text: String(e.message || e), isError: true, transport: true }; }
   res.ms = Math.round(performance.now() - t0);
-  addHistory(name, args, res);
+  if (!quiet) addHistory(name, args, res);  // live refreshes would flood the history
   return res;
 }
 
@@ -162,22 +193,48 @@ function addHistory(name, args, res) {
 
 function buildNav() {
   const nav = $("nav"); nav.replaceChildren();
+  nav.append(el("button", { className: "home", dataset: { tool: "home" }, textContent: "★ Start here",
+                            onclick: () => home() }));
   const seen = new Set();
   const groups = GROUPS.map(([g, names]) => [g, names.filter((n) => TOOLS[n])]);
   const rest = Object.keys(TOOLS).filter((n) => !GROUPS.some(([, ns]) => ns.includes(n)));
   if (rest.length) groups.push(["Other", rest]);
   for (const [g, names] of groups) {
     if (!names.length) continue;
-    nav.append(el("h2", { textContent: g }));
+    // Each group folds; what is folded is remembered across visits.
+    const closed = FOLDED.has(g);
+    const box = el("div", { className: "group" + (closed ? " closed" : ""), dataset: { group: g } });
+    const head = el("h2", { className: "fold" + (closed ? " closed" : ""), textContent: g,
+      title: "Fold or unfold", onclick: () => fold(g, !box.classList.contains("closed")) });
+    nav.append(head, box);
     for (const n of names) {
       seen.add(n);
       const tags = [];
       if (SPENDS.has(n)) tags.push("$");
       if (TOOLS[n].annotations?.destructiveHint) tags.push("destructive");
-      nav.append(el("button", { dataset: { tool: n }, onclick: () => select(n) },
-        [n, ...(tags.length ? [el("span", { className: "tag", textContent: tags.join(" ") })] : [])]));
+      box.append(el("button", { dataset: { tool: n }, onclick: () => select(n) },
+        [LABELS[n] || n, ...(tags.length ? [el("span", { className: "tag", textContent: tags.join(" ") })] : []),
+         ...(LABELS[n] ? [el("span", { className: "tool", textContent: n })] : [])]));
     }
   }
+}
+
+const FOLDED = new Set(JSON.parse(localStorage.getItem("seam-ui-folded") || "[]"));
+function fold(group, closed) {
+  if (closed) FOLDED.add(group); else FOLDED.delete(group);
+  localStorage.setItem("seam-ui-folded", JSON.stringify([...FOLDED]));
+  const box = document.querySelector(`nav .group[data-group="${CSS.escape(group)}"]`);
+  if (!box) return;
+  box.classList.toggle("closed", closed);
+  box.previousElementSibling.classList.toggle("closed", closed);
+}
+
+function setupMenu() {
+  const layout = $("layout");
+  const apply = (hidden) => { layout.classList.toggle("nonav", hidden);
+                              localStorage.setItem("seam-ui-nonav", hidden ? "1" : ""); };
+  apply(localStorage.getItem("seam-ui-nonav") === "1");
+  $("menu").onclick = () => apply(!layout.classList.contains("nonav"));
 }
 
 function inputFor(key, spec, value) {
@@ -229,9 +286,13 @@ function select(name, prefill = {}) {
   const given = Object.keys(prefill).length > 0;
   if (!given) prefill = DRAFTS[name] || {};
   for (const b of document.querySelectorAll("nav button")) b.classList.toggle("active", b.dataset.tool === name);
+  // The open tool's group unfolds, so where you are is always visible.
+  const mine = document.querySelector(`nav button[data-tool="${CSS.escape(name)}"]`)?.closest(".group");
+  if (mine?.classList.contains("closed")) fold(mine.dataset.group, false);
   const tool = TOOLS[name], props = tool.inputSchema.properties || {}, req = tool.inputSchema.required || [];
   const card = $("tool"); card.replaceChildren(
-    el("h3", { textContent: name }), el("p", { className: "desc", textContent: tool.description }));
+    el("h3", { textContent: LABELS[name] ? `${LABELS[name]}  (${name})` : name }),
+    el("p", { className: "desc", textContent: tool.description }));
   if (SPENDS.has(name)) card.append(el("div", { className: "banner warn",
     textContent: "Spends money: starts real agents, capped by budget_usd and the server's --max-budget-usd." }));
   else if (tool.annotations?.destructiveHint) card.append(el("div", { className: "banner warn",
@@ -248,33 +309,141 @@ function select(name, prefill = {}) {
   const go = el("button", { className: "primary", textContent: "Call " + name });
   const row = el("div", { className: "row" }, [go]);
   let auto = null;
-  if (name === "status" || name === "job" || name === "list_jobs") {
-    auto = el("input", { type: "checkbox" });
-    row.append(el("label", {}, [auto, " auto-refresh every 5 s"]));
+  // Live views: tasks and jobs refresh themselves (on by default), a job log on demand.
+  const live = name === "status" || name === "list_jobs";
+  if (live || name === "job") {
+    auto = el("input", { type: "checkbox", checked: live });
+    row.append(el("label", {}, [auto, live ? " live (updates every 5 s)" : " auto-refresh every 5 s"]));
   }
   card.append(row);
   card.oninput = card.onchange = () => { DRAFTS[name] = readForm(tool, inputs); };
   if (given) DRAFTS[name] = readForm(tool, inputs);
-  const fire = async () => {
+  const fire = async (refresh = false) => {
     const args = readForm(tool, inputs);
     if ((SPENDS.has(name) || RULINGS.has(name)) &&
         !confirm(`${name} ${JSON.stringify(args, null, 1)}\n\nProceed?`)) return;
+    if (refresh && document.hidden) return;  // a background tab does not poll
+    if (refresh && current !== name) return;
     go.disabled = true;
     let res;
-    try { res = await call(name, args); show(name, args, res); } finally { go.disabled = false; }
+    const out = $("out"), top = out.scrollTop;
+    try {
+      res = await call(name, args, { quiet: refresh });
+      if (current !== name) return;  // the user moved on while it loaded
+      show(name, args, res);
+      if (refresh) out.scrollTop = top;
+      if (auto?.checked) $("result-line").append(` · live, updated ${new Date().toLocaleTimeString()}`);
+    } finally { go.disabled = false; }
     if (name === "job" && auto && jobExit(res.text) !== null) {  // finished: stop polling
       clearInterval(timer); timer = null; auto.checked = false;
     }
   };
-  go.onclick = fire;
+  go.onclick = () => fire();
   if (auto) auto.onchange = () => {
     clearInterval(timer); timer = null;
-    if (auto.checked) { fire(); timer = setInterval(fire, 5000); }
+    if (auto.checked) { fire(true); timer = setInterval(() => fire(true), 5000); }
   };
   if ((name === "status" || name === "list_plans" || name === "list_jobs" || name === "loop")
       && !given) fire();
+  if (live) timer = setInterval(() => fire(true), 5000);
   liveView = { fire, auto };
   return liveView;
+}
+
+// "Start here": the path from an idea to a merged product in plain words, and the
+// one thing to do next, worked out from the loop, the tasks and the jobs.
+async function home() {
+  clearInterval(timer); timer = null;
+  if (liveView?.stop) liveView.stop();
+  current = "home"; liveView = null;
+  for (const b of document.querySelectorAll("nav button")) b.classList.toggle("active", b.dataset.tool === "home");
+  $("result").hidden = true;
+  const card = $("tool");
+  const next = el("div", { className: "next", textContent: "Checking where you are…" });
+  const go = (label, fn, primary = true) => el("button", { className: primary ? "primary" : "secondary",
+                                                          textContent: label, onclick: fn });
+  const step = (n, title, text, label, fn) => el("div", { className: "step" }, [
+    el("div", { className: "n", textContent: `Step ${n}` }), el("h4", { textContent: title }),
+    el("p", { textContent: text }), go(label, fn, false)]);
+  card.replaceChildren(
+    el("h3", { textContent: "Start here" }),
+    el("p", { className: "desc", textContent: "SEAM turns an idea into working code with a team of AI " +
+      "agents. A planner splits the work into tasks; workers build them in parallel; every change is " +
+      "reviewed and tested before it lands in your repository. You decide the direction and any " +
+      "problem the agents cannot settle." }),
+    next,
+    el("div", { className: "steps" }, [
+      step(1, "Describe your idea", "In plain words. The planner asks what your idea leaves open, " +
+        "with a recommended answer for each question.", "Describe…", () => select("clarify")),
+      step(2, "Answer the questions", "Pick an option or write your own. Skipped questions take " +
+        "the recommended answer.", "Open questions…", () => select("show_decisions")),
+      step(3, "Review the plan", "The planner drafts tasks, each with the files it may touch and a " +
+        "test that proves it works. Edit anything you like.", "Saved plans…", () => select("list_plans")),
+      step(4, "Start building", "The build loop runs the plan, checks the result, fixes gaps, and " +
+        "goes on to your next milestones (roadmap) or ones the planner picks (grow).",
+        "Start building…", () => select("loop_start")),
+      step(5, "Watch and decide", "When agents disagree or tests fail in a way they cannot fix, a " +
+        "task waits for your ruling. Everything else needs no one.", "Tasks overview…",
+        () => select("status")),
+    ]),
+    el("h3", { textContent: "Words you will see", style: "margin:16px 0 6px" }),
+    el("dl", { className: "glossary" }, [
+      ["Plan", "the list of tasks for one goal (JSON you can edit)"],
+      ["Task", "one piece of work, limited to its own files, built by one worker"],
+      ["Escalated", "a task the agents could not finish: it waits for you (accept, send back, or cancel)"],
+      ["Approve", "the build loop drafted the next plan and waits for your OK (skipped with auto)"],
+      ["Roadmap", "your list of milestones, built in order after the plan is done"],
+      ["Grow", "how many extra milestones the planner may choose itself after your roadmap"],
+      ["Budget", "the most money a job may spend; it stops when that is used up"],
+    ].flatMap(([t, d]) => [el("dt", { textContent: t }), el("dd", { textContent: d })])));
+  const quiet = (name, args = {}) => api("/api/call", { name, arguments: args }).catch(() => null);
+  const [loopRes, statusRes, jobsRes] = await Promise.all([
+    TOOLS.loop ? quiet("loop") : null, TOOLS.status ? quiet("status") : null,
+    TOOLS.list_jobs ? quiet("list_jobs") : null]);
+  if (current !== "home") return;
+  next.replaceChildren(...nextStep(loopRes, statusRes, jobsRes, go));
+  if (next.dataset.attn) next.classList.add("attn");
+}
+
+// What to do now, most urgent first: a running job, a task waiting for a ruling, a
+// loop waiting for approval, a loop that ended, then where to begin.
+function nextStep(loopRes, statusRes, jobsRes, go) {
+  const say = (title, text, ...buttons) => [el("b", { textContent: title }),
+    el("div", { textContent: text, style: "margin-bottom:8px" }), el("div", { className: "row" }, buttons)];
+  const jobs = jobsRes && !jobsRes.isError ? jobsRes.text : "";
+  const running = /^([A-Za-z0-9][A-Za-z0-9_.-]*)\s+running\s.*?\d\d:\d\d {2}(.*)$/m.exec(jobs);
+  const status = statusRes && !statusRes.isError ? statusRes.text : "";
+  const waiting = Number((/needs_human=(\d+)/.exec(status) || [, 0])[1]);
+  const loopText = loopRes && !loopRes.isError ? loopRes.text : "";
+  const lp = /^loop: round (\d+), (\w+)(?:: (.*))?/m.exec(loopText);
+  const phase = lp ? lp[2] : null, reason = lp ? lp[3] || "" : "";
+  const openLoop = () => select("loop");
+  if (waiting) {
+    $("tool").querySelector(".next").dataset.attn = "1";
+    return say(`${waiting} task(s) need your ruling`, "The agents could not finish them on their own. " +
+      "Open the task, read why, then accept it, send it back with notes, or cancel it. The build loop " +
+      "waits until you have ruled.", go("Show tasks", () => select("status")));
+  }
+  if (running) return say("Agents are working", `Job ${running[1]} (${running[2]}) is running. You can ` +
+    "watch its log live, or leave: a notification appears when it ends.",
+    go(`Watch ${running[1]}`, () => watchJob(running[1])));
+  if (phase === "approve") {
+    $("tool").querySelector(".next").dataset.attn = "1";
+    return say("The build loop waits for your OK", "It drafted the next plan. Open it, edit it if you " +
+      "like, then approve it to continue.", go("Open the build loop", openLoop));
+  }
+  if (phase === "paused") return say("The build loop is paused", reason, go("Open the build loop", openLoop));
+  if (phase && ["run", "evaluate", "revise", "grow", "amend"].includes(phase)) return say(
+    "The build loop stopped mid-step", `It was in "${phase}" when it stopped (a step failed, or the ` +
+    "page was closed). Resume it from the build loop.", go("Open the build loop", openLoop));
+  if (phase === "done") return say("Done: everything planned is built and tested",
+    "Add milestones to keep going, or start something new from step 1.",
+    go("Add milestones", openLoop), go("Describe a new idea", () => select("clarify"), false));
+  if (phase === "stopped") return say("The last build loop has stopped", reason +
+    ". Start a new one from a plan (step 4), or begin again at step 1.",
+    go("Start building", () => select("loop_start")), go("Saved plans", () => select("list_plans"), false));
+  return say("New here? Begin with step 1", "Describe what you want to build. Nothing runs and " +
+    "nothing is spent until you confirm.", go("Describe your idea", () => select("clarify")));
 }
 
 // The exit code of a finished job's log, or null while it runs.
@@ -716,7 +885,7 @@ function setupNotify() {
     TOOLS = Object.fromEntries(tools.map((t) => [t.name, t]));
     const info = server.serverInfo || {};
     $("meta").textContent = `${info.name || "seam-mcp"} ${info.version || ""} · MCP ${server.protocolVersion} · ${tools.length} tools`;
-    buildNav(); select("status");
+    setupMenu(); buildNav(); home();
     if (TOOLS.environment) showEnv();
     setupNotify();
     checkJobs(); setInterval(checkJobs, NOTIFY_MS);
