@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`seam loop` grows past a complete plan**: `--roadmap road.md` builds your
+  milestones (each `## title`) in order after the plan is complete. The file is
+  re-read at every milestone, so you can add features while the loop runs, and a
+  finished loop reopens when one is added. `--grow N` then lets the AI lead choose up
+  to N milestones itself toward the vision (`--vision`, or the roadmap's preamble).
+  Every milestone plan waits for `--approve` unless `--auto`, which warns again when
+  combined with `--grow`. The round cap now counts per milestone. MCP `loop_start`
+  and `loop` take `roadmap` (text), `grow` and `vision`. Tested with scripted steps
+  only; not yet run with real agents. Example: `examples/greeter/roadmap.md`.
 - **Notifications in seam-ui**: when a job finishes or fails while the page is open,
   a toast appears and, after "🔔 Notify me", a desktop notification; a failure says
   why, and clicking opens the job.

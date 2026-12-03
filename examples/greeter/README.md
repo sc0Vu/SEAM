@@ -47,6 +47,23 @@ seam inspect --state-dir ~/seam-demo/case2-state --task 2
 git -C ~/seam-demo/case1 log --oneline --graph main
 ```
 
+## Grow it with a roadmap (`seam loop`)
+
+`roadmap.md` adds two milestones after case 1, and `--grow 1` lets the lead choose
+one more itself. Each milestone plan waits for `seam loop --approve`. Not yet run
+with real agents.
+
+```sh
+examples/greeter/make_repo.sh ~/seam-demo/grow
+seam loop --repo ~/seam-demo/grow --plan examples/greeter/case1.json \
+    --state-dir ~/seam-demo/grow-state --budget-usd 3 \
+    --roadmap examples/greeter/roadmap.md --grow 1
+seam loop --repo ~/seam-demo/grow --state-dir ~/seam-demo/grow-state --approve  # each milestone
+```
+
+Add a `## title` section to the roadmap at any time: the loop reads it at every
+milestone, and `seam loop` reopens a finished loop that has one left.
+
 Each goal loads once per state dir: re-running `run --plan` there is refused. To
 resume an interrupted run, call `run` without `--plan`; to start over, delete the repo
 and state dirs and run `make_repo.sh` again.

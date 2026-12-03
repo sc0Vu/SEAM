@@ -288,16 +288,19 @@ footer { border-top: 1px solid var(--line); padding: 28px 0 48px; color: var(--m
       <div class="stage" role="listitem"><b>EVALUATE</b><span>Every merged task's acceptance test runs on the merged tree in the sandbox, earlier rounds' too. Gaps: broken, not done, unchecked. No model calls.</span></div>
       <div class="arrow" aria-hidden="true">↓</div>
       <div class="stage" role="listitem"><b>REVISE &amp; APPROVE</b><span>The planner revises the plan from the gaps alone; you approve it (or edit it) before the next round. Complete when no gap is left.</span></div>
+      <div class="arrow" aria-hidden="true">↓</div>
+      <div class="stage" role="listitem"><b>GROW</b><span>Complete is not the end if you want more: the next milestone of your roadmap, then (with <code>--grow N</code>) up to N the lead chooses itself. Each is planned and approved like a revision. Add milestones to the roadmap while it runs.</span></div>
     </div>
     <div class="grid">
       <div class="card"><h3>Bounded</h3><p>One budget for runs and revisions, a round cap, and a stop when a revision makes no progress. Then you decide.</p></div>
       <div class="card"><h3>Escalations stay human</h3><p>An escalated task pauses the loop until you rule on it. The loop never resolves one.</p></div>
-      <div class="card"><h3>Approval by default</h3><p><code>--auto</code> skips your approval between rounds. It is opt-in, warned at launch and labelled unmeasured; over MCP the server must allow it.</p></div>
+      <div class="card"><h3>Approval by default</h3><p><code>--auto</code> skips your approval between rounds. It is opt-in, warned at launch and labelled unmeasured; over MCP the server must allow it. Milestones the lead chooses wait for you too, unless <code>--auto</code>.</p></div>
     </div>
 <pre><code>seam clarify --repo ~/my-clone --goal "make a car racing game" \
     --stack "Python 3.12; pygame 2.6" --out decisions.json   # answer it, then:
 seam plan --repo ~/my-clone --decisions decisions.json --out plan.json
-seam loop --repo ~/my-clone --plan plan.json --budget-usd 5   # waits for --approve</code></pre>
+seam loop --repo ~/my-clone --plan plan.json --budget-usd 5   # waits for --approve
+seam loop ... --roadmap road.md --grow 2   # then your milestones, then 2 the lead picks</code></pre>
     <p style="color:var(--muted)">The first real loop (November 2026, greeter): a hidden
     acceptance test caught that <code>count_words(None)</code> crashed; the revision planned
     one fix; round 2 merged it and evaluated complete, re-checking round 1's work. About
