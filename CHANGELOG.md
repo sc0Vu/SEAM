@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fix: seam-ui's Tasks overview showed Inspect buttons for only the first 40
+  tasks**, so newer ones (task 41 on) had none. Every task gets one now, newest first.
 - **Fix: a second loop in a state dir collided with the first one's names.** It
   named its revision `<goal>-r2` like the first loop had, overwrote that loop's plan
   file and failed with `GoalAlreadyLoaded`. A new loop now picks an unused name, and

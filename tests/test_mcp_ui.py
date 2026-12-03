@@ -106,6 +106,26 @@ def test_a_link_opens_only_read_only_views_and_never_carries_an_action(ui):
     assert not auto & (spends | rulings | {"save_plan", "answer_decisions", "loop_start"})
 
 
+def test_every_task_in_status_gets_an_inspect_button_newest_first(ui):
+    """The racing state dir (2026-12-04): task 41 had no button, because the links
+    stopped at the 40th id. Runs the page's own taskLinks in node."""
+    import re
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+    port, _ = ui
+    page = request(port, "GET", "/", token=None)[1].decode()
+    fn = re.search(r"function taskLinks\(text, extra\) \{.*?\n\}\n", page, re.S).group(0)
+    status = "\n".join(f"task  {i:2}  merged  att=0  t{i}" for i in range(1, 46))
+    js = (fn + "const el = (tag, props, kids = []) => ({ ...props, kids });\n"
+          "const out = []; taskLinks(" + json.dumps(status) + ", { append: (r) => out.push(r) });\n"
+          "console.log(JSON.stringify(out[0].kids.slice(1).map((b) => b.textContent)));")
+    shown = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True,
+                                      check=True).stdout)
+    assert shown == [f"#{i}" for i in range(45, 0, -1)]
+
+
 def test_status_reaches_the_state_dir(ui):
     port, _ = ui
     res = call(port, "status")

@@ -852,8 +852,10 @@ function planLinks(text, extra) {
 }
 
 function taskLinks(text, extra) {
-  // Offer "inspect" for each task id the status output lists as `task <id>`.
-  const ids = [...new Set([...text.matchAll(/^task +(\d+)\b/gm)].map((m) => Number(m[1])))].slice(0, 40);
+  // Offer "inspect" for each task id the status output lists as `task <id>`: every
+  // one, newest first (a cap here once hid every task after the 40th).
+  const ids = [...new Set([...text.matchAll(/^task +(\d+)\b/gm)].map((m) => Number(m[1])))]
+    .sort((a, b) => b - a);
   if (!ids.length) return;
   extra.append(el("div", { className: "row", style: "margin-top:10px" }, ["Inspect:",
     ...ids.map((id) => el("button", { className: "secondary", textContent: `#${id}`,
