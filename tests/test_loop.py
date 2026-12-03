@@ -332,3 +332,141 @@ def test_work_that_merged_broken_stays_checked_until_fixed():
     assert {a["key"] for a in s.accepted} == {"count", "shout"}
     s.goal = "g-r2"
     assert {r["key"] for r in L.regression_tasks(s, {"count_none_fix"})} == {"count@g", "shout@g"}
+
+
+# -- growing past a complete plan: roadmap milestones, then lead-chosen ones ----------
+
+ROADMAP = """Animals race karts on 3D tracks.
+
+## Track
+One oval track with laps.
+
+## Animals
+Three animal racers with different speeds.
+"""
+
+
+class GrowSteps(Steps):
+    """Scripted steps that also serve a roadmap the test can edit mid-loop."""
+
+    def __init__(self, evals, roadmap=ROADMAP):
+        super().__init__(evals)
+        self.text = roadmap
+
+    def roadmap(self, s):
+        return self.text
+
+
+def test_parse_roadmap_reads_vision_and_ordered_milestones():
+    vision, ms = L.parse_roadmap(ROADMAP)
+    assert vision == "Animals race karts on 3D tracks."
+    assert ms == [("Track", "One oval track with laps."),
+                  ("Animals", "Three animal racers with different speeds.")]
+    with pytest.raises(L.LoopError, match="no milestone"):
+        L.parse_roadmap("just prose")
+    with pytest.raises(L.LoopError, match="distinct"):
+        L.parse_roadmap("## A\n## A\n")
+
+
+def test_without_a_roadmap_or_grow_a_complete_plan_is_done():
+    s = state()
+    L.after_evaluate(s, ev(0))
+    assert s.phase == L.DONE
+
+
+def test_roadmap_milestones_are_planned_in_order_and_each_waits_for_approval():
+    steps = GrowSteps([ev(0), ev(0), ev(0)])
+    s = L.drive(state(roadmap="road.md"), steps, lambda s: None, log=lambda m: None)
+    assert s.phase == L.APPROVE and "milestone 'Track'" in s.reason
+    goal = steps.log[-1][1]
+    assert "NEXT MILESTONE (from the human's roadmap): Track" in goal
+    assert "Animals race karts" in goal and "Animals\n" not in goal  # one milestone only
+    L.approve(s)
+    L.drive(s, steps, lambda s: None, log=lambda m: None)
+    assert s.milestone == "Track" and s.milestones_done == ["Track"] and s.round == 2
+    assert s.phase == L.APPROVE and "milestone 'Animals'" in s.reason
+    L.approve(s)
+    L.drive(s, steps, lambda s: None, log=lambda m: None)
+    assert s.phase == L.DONE and "roadmap finished" in s.reason
+    assert s.milestones_done == ["Track", "Animals"] and s.grown == 0
+
+
+def test_milestones_added_while_the_loop_runs_are_picked_up_and_reopen_a_done_loop():
+    steps = GrowSteps([ev(0), ev(0)], roadmap="## Track\nlaps\n")
+    s = L.drive(state(roadmap="road.md", auto=True), steps, lambda s: None, log=lambda m: None)
+    assert s.phase == L.DONE and s.milestones_done == ["Track"]
+    steps.text += "\n## Boost\nA speed pad.\n"  # the human adds a feature afterwards
+    steps.evals = [ev(0)]
+    assert L.reopen(s)
+    L.drive(s, steps, lambda s: None, log=lambda m: None)
+    assert s.phase == L.DONE and s.milestones_done == ["Track", "Boost"]
+    assert not L.reopen(state())  # nothing to grow into: stays as it was
+
+
+def test_the_lead_chooses_milestones_only_up_to_the_grow_cap():
+    steps = GrowSteps([ev(0), ev(0), ev(0)])
+    s = L.drive(state(grow=2, auto=True, vision="a kart game"), steps, lambda s: None,
+                log=lambda m: None)
+    revises = [g for k, g in steps.log if k == "revise"]
+    assert len(revises) == 2 and all("choose it" in g and "a kart game" in g for g in revises)
+    assert s.phase == L.DONE and s.grown == 2 and "its cap" in s.reason
+    assert s.milestones_done == ["lead-1", "lead-2"]
+    assert not L.reopen(s)  # the cap is reached: nothing left to grow
+
+
+def test_roadmap_first_then_the_lead_and_approval_names_who_chose():
+    steps = GrowSteps([ev(0), ev(0)], roadmap="Vision here.\n## Track\nlaps\n")
+    s = L.drive(state(roadmap="r.md", grow=1), steps, lambda s: None, log=lambda m: None)
+    assert s.pending_milestone == "Track" and "lead chose" not in s.reason
+    L.approve(s)
+    L.drive(s, steps, lambda s: None, log=lambda m: None)
+    assert s.pending_milestone == "lead-1" and "(the lead chose it)" in s.reason
+    assert "Vision here." in steps.log[-1][1]  # the roadmap's preamble is the vision
+
+
+def test_a_milestone_gets_its_own_round_cap_and_progress_check():
+    """Fix revisions are counted per milestone: earlier milestones' rounds and gaps
+    do not stop a new one."""
+    s = state(roadmap="r.md", max_rounds=1)
+    L.after_evaluate(s, ev(3))  # starting plan, round 1: 3 gaps
+    s.round, s.milestone, s.milestone_round = 4, "Track", 4
+    L.after_evaluate(s, ev(5))  # a new milestone with more gaps is not "no progress"
+    assert s.phase == L.REVISE
+    s.round = 5
+    L.after_evaluate(s, ev(2))
+    assert s.phase == L.STOPPED and "round cap: 1 revision(s) in milestone 'Track'" in s.reason
+
+
+def test_growth_stops_when_the_budget_is_spent():
+    s = state(roadmap="r.md", planning_usd=5.0, phase=L.GROW)
+    assert L.next_milestone(s, ROADMAP) is None
+    assert s.phase == L.STOPPED and "budget" in s.reason
+
+
+def test_proposals_ride_along_unverified_into_the_next_milestone():
+    complete = {**ev(0), "revision_goal": "Workers also proposed this separate work "
+                "(their own words, unverified; ...):\n- t1: add drifting"}
+    steps = GrowSteps([complete])
+    L.drive(state(roadmap="r.md"), steps, lambda s: None, log=lambda m: None)
+    assert "add drifting" in steps.log[-1][1] and "unverified" in steps.log[-1][1]
+
+
+def test_seam_loop_roadmap_and_grow_flags(tmp_path, fake_steps, capsys):
+    road = tmp_path / "road.md"
+    road.write_text(ROADMAP)
+    base = ["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s")]
+    fake_steps.roadmap = lambda self, s: road.read_text()
+    fake_steps.evals = [ev(0)] * 4  # the plan, two milestones, one lead milestone
+    assert cli.main([*base, "--plan", EXAMPLES_PLAN, "--roadmap", str(road), "--grow", "1",
+                     "--auto"]) == 0
+    err = capsys.readouterr().err
+    assert "WITHOUT your approval" in err and "CHOOSE new features" in err
+    saved = json.loads((tmp_path / "s" / "loop.json").read_text())
+    assert saved["roadmap"] == str(road) and saved["grow"] == 1 and saved["vision"]
+    bad = tmp_path / "bad.md"
+    bad.write_text("no headings")
+    assert cli.main([*base, "--roadmap", str(bad)]) == 1
+    assert "no milestone" in capsys.readouterr().err
+    assert cli.main([*base, "--auto"]) == 1  # auto is fixed at start
+    assert cli.main([*base, "--status"]) == 0
+    assert "milestone" in capsys.readouterr().out

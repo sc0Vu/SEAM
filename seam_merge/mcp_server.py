@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from seam_merge import __version__, cli
+from seam_merge.coordinator import loop as loop_
 from seam_merge.coordinator.clarify import (
     ClarifyError,
     decision_from_dict,
@@ -403,6 +404,36 @@ def evaluate(cfg: Config, args: dict) -> str:
             "tests on the merged tree; no model calls). Poll `job` for the report.")
 
 
+def _loop_growth_args(cfg: Config, args: dict) -> list[str]:
+    """`roadmap` (Markdown text, saved as <state-dir>/roadmap.md: one loop per state
+    dir), `grow` (0-10 milestones the lead may choose itself) and `vision`, as
+    `seam loop` flags. Growth without `auto` still waits for approval each milestone."""
+    out: list[str] = []
+    roadmap = args.get("roadmap")
+    if roadmap is not None:
+        if not isinstance(roadmap, str) or not roadmap.strip():
+            raise ToolError("roadmap must be Markdown text with `## title` milestones")
+        try:
+            loop_.parse_roadmap(roadmap)
+        except loop_.LoopError as e:
+            raise ToolError(str(e)) from None
+        path = cfg.state_dir / "roadmap.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(roadmap)
+        out += ["--roadmap", str(path)]
+    grow = args.get("grow")
+    if grow is not None:
+        if not isinstance(grow, int) or isinstance(grow, bool) or not 0 <= grow <= 10:
+            raise ToolError("grow must be 0-10")
+        out += ["--grow", str(grow)]
+    vision = args.get("vision")
+    if vision is not None:
+        if not isinstance(vision, str) or not vision.strip():
+            raise ToolError("vision must be non-empty text")
+        out += ["--vision", vision]
+    return out
+
+
 def loop_start(cfg: Config, args: dict) -> str:
     """Start `seam loop` on a saved plan as a background job (doc §15.2)."""
     repo, budget, plan = _repo(cfg, args), _budget(cfg, args), _name(args, "plan")
@@ -414,7 +445,7 @@ def loop_start(cfg: Config, args: dict) -> str:
         raise ToolError("max_rounds must be 1-10")
     argv = ["loop", "--state-dir", str(cfg.state_dir), "--repo", str(repo), "--plan", str(path),
             "--budget-usd", str(budget), "--max-rounds", str(rounds), "--target", _target(args),
-            *cfg.sandbox_args()]
+            *cfg.sandbox_args(), *_loop_growth_args(cfg, args)]
     if args.get("auto") is True:
         if not cfg.allow_loop_auto:
             raise ToolError("auto is off on this server: the loop waits for your approval "
@@ -440,7 +471,8 @@ def loop(cfg: Config, args: dict) -> str:
     writer = active_writer(cfg.state_dir)
     if writer:
         raise ToolError(f"the state dir is busy ({writer}); try again when it is free")
-    argv = ["loop", "--state-dir", str(cfg.state_dir), "--repo", str(repo), *cfg.sandbox_args()]
+    argv = ["loop", "--state-dir", str(cfg.state_dir), "--repo", str(repo), *cfg.sandbox_args(),
+            *_loop_growth_args(cfg, args)]
     if action == "approve":
         argv.append("--approve")
     job = _start_job(cfg, "loop", argv, f"loop {action}")
@@ -668,6 +700,14 @@ REPO = {"repo": {"type": "string", "description": "path of an allowed repo clone
                  "(may be omitted when the server allows only one)"}}
 TARGET = {"target": {"type": "string", "description": "branch SEAM merges into",
                      "default": "main"}}
+GROWTH = {
+    "roadmap": {"type": "string", "description": "Markdown: text before the first heading "
+                "is the vision; each `## title` is a milestone built, in order, once the "
+                "plan is complete (re-read every milestone; resend to add milestones)"},
+    "grow": {"type": "integer", "minimum": 0, "maximum": 10,
+             "description": "after the roadmap, milestones the AI lead may choose itself "
+                            "(each waits for approval unless auto)"},
+    "vision": {"type": "string", "description": "what the product is for (for grow)"}}
 
 TOOLS = [
     Tool("environment", "Where jobs run: seam, Python and Claude Code versions; the "
@@ -746,13 +786,16 @@ TOOLS = [
                          **BUDGET, **TARGET,
                          "max_rounds": {"type": "integer", "minimum": 1, "maximum": 10},
                          "auto": {"type": "boolean", "description": "skip approval "
-                                  "(unmeasured; only if the server allows it)"}},
+                                  "(unmeasured; only if the server allows it)"},
+                         **GROWTH},
           "required": ["plan", "budget_usd"]}, loop_start),
     Tool("loop", "The build loop: action=status (default) shows the round, phase and "
-         "why it waits; continue (after ruling on escalations), approve (the pending "
-         "revised plan) and stop.",
+         "why it waits; continue (after ruling on escalations, or a finished loop with "
+         "roadmap milestones left), approve (the pending revised plan) and stop. "
+         "continue/approve may replace the roadmap or raise grow.",
          {"properties": {**REPO, "action": {"type": "string",
-                                            "enum": ["status", "continue", "approve", "stop"]}}},
+                                            "enum": ["status", "continue", "approve", "stop"]},
+                         **GROWTH}},
          loop),
     Tool("amend", "Change direction: replace goal `from_goal` with a saved plan. "
          "Cancels the old goal's unstarted tasks (and, with cancel_in_flight, its started "

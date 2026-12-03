@@ -1,5 +1,11 @@
 """The build loop (doc §15.2): plan -> run -> evaluate -> revise -> approve -> repeat.
 
+When a plan is complete the loop can grow the product (doc §15.2, "Grow"): the next
+milestone of a human-written roadmap (`roadmap`), then, up to `grow` times, a
+milestone the lead chooses itself toward the product vision. Each milestone is drafted
+by the planner and goes in through the same approval gate (or `auto`) and `amend` as
+a revision, so nothing about review, merge or escalation changes.
+
 This module decides; it runs nothing. `LoopState` is the loop's whole memory (saved
 as `<state-dir>/loop.json` between invocations), and `advance` says what to do next
 from what just happened. The CLI (`seam loop`) performs each step with the ordinary
@@ -10,10 +16,11 @@ What keeps it safe and bounded (invariants 9 and 11, the budget cap):
 - an escalated task PAUSES the loop for a human ruling; the loop never resolves one;
 - by default every revised plan waits for the human's approval (`approve`); with
   `auto` it does not, which is opt-in and labelled unmeasured (CLAUDE.md milestone);
-- it stops when the plan is complete, when the budget (runs + planning) is spent,
-  after `max_rounds` revisions, or when a revision made no progress (the number of
-  blocking gaps did not go down): then the human decides, rather than the loop
-  spinning on the same failure.
+- it stops when the plan is complete (and no milestone is left to grow into), when
+  the budget (runs + planning) is spent, after `max_rounds` fix revisions within one
+  milestone, once the lead has chosen `grow` milestones, or when a revision made no
+  progress (the number of blocking gaps did not go down): then the human decides,
+  rather than the loop spinning on the same failure.
 
 Every merged task's acceptance test is kept (`accepted`), passing or not, and run
 again in every later evaluation: a later round that breaks earlier work shows as
@@ -32,6 +39,7 @@ from seam_merge.engine.errors import SeamError
 
 # Phases: what the next `seam loop` invocation does.
 RUN, EVALUATE, REVISE, APPROVE, AMEND = "run", "evaluate", "revise", "approve", "amend"
+GROW = "grow"  # the plan is complete: draft the next milestone, if any
 PAUSED, DONE, STOPPED = "paused", "done", "stopped"
 WAITING = (APPROVE, PAUSED)  # needs the human before it can go on
 FINAL = (DONE, STOPPED)
@@ -59,6 +67,16 @@ class LoopState:
     reason: str = ""
     accepted: list[dict] = field(default_factory=list)  # {key, goal, acceptance}
     history: list[dict] = field(default_factory=list)  # one entry per evaluation
+    # Growing past a complete plan (all optional; an older loop.json loads without them)
+    roadmap: str | None = None  # path of the roadmap file, re-read at every milestone
+    grow: int = 0  # most milestones the lead may choose itself, after the roadmap
+    grown: int = 0  # milestones the lead has chosen so far
+    vision: str = ""  # what the product is for: the lead grows toward it
+    milestone: str = ""  # the current milestone's title ("" = the starting plan)
+    milestone_round: int = 1  # the round the current milestone started in
+    milestones_done: list[str] = field(default_factory=list)
+    pending_milestone: str = ""  # the milestone `pending` was drafted for
+    pending_grown: bool = False  # ... and whether the lead chose it
 
     def save(self, path: Path) -> None:
         tmp = path.with_name(f".{path.name}.tmp")
@@ -101,10 +119,13 @@ def after_evaluate(state: LoopState, evaluation: dict) -> None:
                           "target": evaluation.get("target", ""),
                           "passed": evaluation.get("passed", []),
                           "blocking": len(blocking), "complete": evaluation["complete"],
-                          "revision_goal": evaluation.get("revision_goal", "")})
+                          "revision_goal": evaluation.get("revision_goal", ""),
+                          "milestone": state.milestone})
     if evaluation["complete"]:
-        state.phase, state.reason = DONE, "complete: every task merged and its " \
-                                          "acceptance test passes on the merged tree"
+        if state.roadmap or state.grow:  # GROW closes the milestone, then decides
+            state.phase, state.reason = GROW, ""
+        else:
+            state.phase, state.reason = DONE, COMPLETE
         return
     unchecked = [g["task"] for g in evaluation["gaps"] if g["kind"] == "unchecked"]
     if unchecked:
@@ -115,14 +136,17 @@ def after_evaluate(state: LoopState, evaluation: dict) -> None:
             "(or fix the sandbox), then continue the loop to evaluate again")
         state.history[-1]["resume"] = EVALUATE
         return
-    previous = [h for h in state.history[:-1] if not h["complete"]]
+    previous = [h for h in state.history[:-1] if not h["complete"]
+                and h.get("milestone", "") == state.milestone]
     if previous and len(blocking) >= previous[-1]["blocking"]:
         state.phase, state.reason = STOPPED, (
             f"no progress: {len(blocking)} blocking gap(s), {previous[-1]['blocking']} "
             "before the last revision. Look at the evaluation, fix the plan or the "
             "code, then start a new loop")
-    elif state.round > state.max_rounds:
-        state.phase, state.reason = STOPPED, f"round cap: {state.max_rounds} revision(s)"
+    elif state.round - state.milestone_round >= state.max_rounds:
+        state.phase, state.reason = STOPPED, (
+            f"round cap: {state.max_rounds} revision(s)"
+            + (f" in milestone {state.milestone!r}" if state.milestone else ""))
     elif state.run_budget() <= 0:
         state.phase, state.reason = STOPPED, "budget spent"
     else:
@@ -138,8 +162,11 @@ def after_revise(state: LoopState, new_plan: str, cost_usd: float) -> None:
     elif state.auto:
         state.phase, state.reason = AMEND, ""
     else:
+        what = (f"the plan for milestone {state.pending_milestone!r}"
+                + (" (the lead chose it)" if state.pending_grown else "")
+                if state.pending_milestone else "the revised plan")
         state.phase, state.reason = APPROVE, (
-            f"review the revised plan {new_plan} (edit it if you like), then approve it")
+            f"review {what} {new_plan} (edit it if you like), then approve it")
 
 
 def approve(state: LoopState) -> None:
@@ -152,7 +179,87 @@ def after_amend(state: LoopState, new_goal: str) -> None:
     """The revised plan replaced the goal: the next round runs it."""
     state.plan, state.goal, state.pending = state.pending, new_goal, None
     state.round += 1
+    if state.pending_milestone:
+        state.milestone, state.milestone_round = state.pending_milestone, state.round
+        state.grown += state.pending_grown
+        state.pending_milestone, state.pending_grown = "", False
     state.phase, state.reason = RUN, ""
+
+
+COMPLETE = "complete: every task merged and its acceptance test passes on the merged tree"
+
+
+def parse_roadmap(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """A roadmap is Markdown: each `## ` heading starts one milestone (its title; the
+    text under it is what the milestone asks for), in the order to build them. Text
+    before the first heading is the product vision. Raises `LoopError` if there is no
+    milestone or two share a title (titles are how finished milestones are tracked,
+    so the human may add, edit or reorder the rest while the loop runs)."""
+    preamble, sections = [], []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            sections.append([line[3:].strip(), []])
+        elif sections:
+            sections[-1][1].append(line)
+        else:
+            preamble.append(line)
+    milestones = [(title, "\n".join(body).strip()) for title, body in sections]
+    titles = [t for t, _ in milestones]
+    if not milestones or not all(titles):
+        raise LoopError("the roadmap has no milestone: start each one with a `## title` line")
+    dupes = sorted({t for t in titles if titles.count(t) > 1})
+    if dupes:
+        raise LoopError(f"roadmap milestones must have distinct titles: {dupes}")
+    return "\n".join(preamble).strip(), milestones
+
+
+def next_milestone(state: LoopState, roadmap_text: str | None) -> str | None:
+    """The plan is complete: choose what to build next and return the planner's goal
+    for it (recording it as `pending_milestone`), or None after ending the loop.
+
+    The roadmap's first milestone not yet done comes first; once the roadmap is
+    finished, the lead chooses one itself while `grown < grow`. Its goal carries the
+    vision and any worker proposals (unverified, as in a revision)."""
+    if state.milestone and state.milestone not in state.milestones_done:
+        state.milestones_done.append(state.milestone)
+    if state.run_budget() <= 0:
+        state.phase, state.reason = STOPPED, "budget spent"
+        return None
+    vision = state.vision
+    milestones: list[tuple[str, str]] = []
+    if roadmap_text is not None:
+        preamble, milestones = parse_roadmap(roadmap_text)
+        vision = preamble or vision
+    proposals = state.history[-1].get("revision_goal", "") if state.history else ""
+    head = ("Every task planned so far is merged and its acceptance test passes on the "
+            "merged code. Do not plan that work again; build on it.\n\n"
+            + (f"PRODUCT VISION:\n{vision}\n\n" if vision else ""))
+    tail = f"\n\n{proposals}" if proposals else ""
+    for title, body in milestones:
+        if title not in state.milestones_done:
+            state.pending_milestone, state.pending_grown = title, False
+            return (f"{head}NEXT MILESTONE (from the human's roadmap): {title}\n{body}\n\n"
+                    "Plan the work for this milestone only." + tail)
+    if state.grown < state.grow:
+        state.pending_milestone = f"lead-{state.grown + 1}"
+        state.pending_grown = True
+        return (f"{head}No milestone is written for what comes next: choose it. Pick the "
+                "few features that most move the product toward the vision and fit one "
+                "round, plan only those, and say in notes which features you chose and why. "
+                "Plan nothing the vision does not call for." + tail)
+    state.phase, state.reason = DONE, COMPLETE + (
+        "; roadmap finished" if state.roadmap else "") + (
+        f"; the lead chose {state.grown} milestone(s), its cap" if state.grow else "")
+    return None
+
+
+def reopen(state: LoopState) -> bool:
+    """A finished loop that may still grow (a roadmap, perhaps with milestones added
+    since, or lead milestones left) goes back to GROW. Returns whether it did."""
+    if state.phase == DONE and (state.roadmap or state.grow > state.grown):
+        state.phase, state.reason = GROW, ""
+        return True
+    return False
 
 
 def resume(state: LoopState) -> None:
@@ -206,6 +313,9 @@ class LoopSteps(Protocol):
     def amend(self, state: LoopState) -> str:
         """Replace the goal with `state.pending`; return the new goal id."""
 
+    def roadmap(self, state: LoopState) -> str:
+        """The text of `state.roadmap`, read now (the human may have edited it)."""
+
 
 def drive(state: LoopState, steps: LoopSteps, save: Callable[[LoopState], None],
           log: Callable[[str], None] = print) -> LoopState:
@@ -226,6 +336,12 @@ def drive(state: LoopState, steps: LoopSteps, save: Callable[[LoopState], None],
         elif state.phase == REVISE:
             path, cost = steps.revise(state, state.history[-1]["revision_goal"])
             after_revise(state, path, cost)
+        elif state.phase == GROW:
+            text = steps.roadmap(state) if state.roadmap else None
+            goal = next_milestone(state, text)
+            if goal is not None:
+                path, cost = steps.revise(state, goal)
+                after_revise(state, path, cost)
         elif state.phase == AMEND:
             after_amend(state, steps.amend(state))
         else:

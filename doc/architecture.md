@@ -1401,8 +1401,25 @@ plan_k ─▶ run ─▶ escalation? ─yes─▶ PAUSE for a human ruling (§3)
   It is labelled unmeasured and warns at launch until the lead has been measured
   planning unattended (CLAUDE.md milestone). Escalations pause the loop in both
   modes.
+- **Grow** (built 2026-12-03, not yet run with real agents). A complete plan ends
+  the loop unless it may grow. `--roadmap FILE` is Markdown written by the human: the
+  text before the first heading is the product vision, and each `## title` is one
+  milestone, built in order. The file is re-read at every milestone, so the human
+  can add, edit or reorder the milestones not yet done while the loop runs. Done
+  milestones are tracked by title, and a finished loop reopens on `seam loop` when
+  the roadmap has gained one. `--grow N` lets the lead, once the roadmap is
+  finished (or with none), choose up to N milestones itself toward the vision
+  (`--vision`, else the roadmap's preamble, else the plan's spec). The lead is still
+  the sole task producer (invariant 7): each milestone is a `plan --base` whose goal
+  names the milestone, or asks the lead to choose one and say why in `notes`. Worker
+  proposals ride along unverified, as in a revision. The milestone enters through
+  the same gate and `amend` as a revision, so review, merge and escalation are
+  unchanged. Without `--auto` the human approves every milestone plan, including
+  the ones the lead chose. With `--auto --grow` the lead chooses and builds features
+  unattended; that warns at launch, and it is the least measured mode of all.
 - **Stop.** Plan complete (the evaluator finds no gap with evidence, twice in a
-  row); total loop budget spent; round cap (default 5); churn (the same gap
+  row) and nothing left to grow into; total loop budget spent; round cap (default
+  5 fix revisions, counted per milestone); the `--grow` cap; churn (the same gap
   reappears after the task meant to fix it merged, or the same task escalates in two
   rounds); or an escalation (pause, not stop). Every stop names its reason and the
   next step.
@@ -1427,7 +1444,12 @@ warns at launch; escalations still pause it. Sandbox flags are fixed when the lo
 starts, and continuing it with a different `--unsafe-host` is refused. Tests cover
 every decision, the driver over scripted steps (approval, auto, escalation pause,
 no-progress stop, a failing step leaving its phase to retry) and the commands each
-step builds.
+step builds. Growth adds the phase `grow` (after a complete evaluation, when a
+roadmap or `--grow` is set): `next_milestone` closes the finished milestone, then
+drafts the next roadmap milestone, or a lead-chosen one while `grown < grow`, or
+ends the loop. The no-progress check and the round cap look only at the current
+milestone's rounds. `--roadmap`, `--grow` and `--vision` may also be given when
+continuing a loop (`--auto` may not: it is fixed at start).
 
 *First real loop (2026-11-29, `--unsafe-host`, greeter case 1 plus acceptance tests,
 one of which checks something the task description leaves out: `count_words(None)
@@ -1447,6 +1469,9 @@ repo: `count` passes). One loop, one small repo: not a measurement.
 
 MCP: `loop_start` (a saved plan; budget capped by the server's limit) and `loop`
 (`status`, `continue`, `approve`, `stop`); the running steps are background jobs.
+Both take `roadmap` (Markdown text, which the server saves as
+`<state-dir>/roadmap.md`, so a client names no host path), `grow` (0-10) and
+`vision`. Growth without `auto` waits for approval, so it needs no launch flag.
 `auto` is refused unless `seam-mcp` was launched with `--allow-loop-auto` (`seam-ui`
 passes it through): like `--unsafe-host`, unattended planning is the operator's
 choice at launch, never a client's. seam-ui shows the loop's round, phase and reason

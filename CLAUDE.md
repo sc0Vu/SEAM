@@ -116,6 +116,7 @@ seam resolve|rework|rereview|cancel --task <id>  # a human's ruling on an escala
 seam amend --from-goal <id> --plan <new.json>  # change a goal's direction
 seam evaluate --repo <clone> --plan <plan.json>  # acceptance tests on the merged tree
 seam loop --repo <clone> --plan <plan.json> # build loop; again to continue, --approve
+seam loop ... --roadmap road.md --grow 2   # then roadmap milestones, then lead-chosen
 seam image build                            # build the sandbox image (once)
 seam proposals [--out goal.txt]             # draft a goal from workers' proposals
 seam-ui --state-dir <d> --repo <clone>      # local page to try every seam-mcp tool

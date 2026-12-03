@@ -410,6 +410,9 @@ LOOP_FILE = "loop.json"
 AUTO_WARNING = ("WARNING: --auto: revised plans go in WITHOUT your approval. The AI lead "
                 "has not been measured planning unattended (CLAUDE.md milestone), so "
                 "this is unmeasured. Escalations still pause the loop.")
+GROW_AUTO_WARNING = ("WARNING: --auto with --grow: the AI lead will also CHOOSE new "
+                     "features and build them without asking you, up to the --grow cap "
+                     "and the budget.")
 
 
 class CliSteps:
@@ -495,6 +498,12 @@ class CliSteps:
                    "revising the plan")
         return str(out), float(json.loads(out.read_text()).get("cost_usd") or 0.0)
 
+    def roadmap(self, state: loop_.LoopState) -> str:
+        try:
+            return Path(state.roadmap).read_text()
+        except OSError as e:
+            raise loop_.LoopError(f"cannot read the roadmap {state.roadmap}: {e}") from None
+
     def amend(self, state: loop_.LoopState) -> str:
         new_goal = f"{state.settings['name']}-r{state.round + 1}"
         self._main(["amend", "--state-dir", str(self.state_dir), "--from-goal", state.goal,
@@ -525,9 +534,35 @@ def _loop_status(state: loop_.LoopState) -> None:
           + (f"; pending {state.pending}" if state.pending else ""))
     print(f"  budget ${state.budget_usd:.2f} (planning ${state.planning_usd:.2f}); "
           f"rounds cap {state.max_rounds}; " + ("AUTO" if state.auto else "approval each round"))
+    if state.roadmap or state.grow:
+        print(f"  milestone {state.milestone or '(starting plan)'}; done "
+              f"{state.milestones_done or 'none'}"
+              + (f"; roadmap {state.roadmap}" if state.roadmap else "")
+              + (f"; lead-chosen {state.grown}/{state.grow}" if state.grow else ""))
     for h in state.history:
         result = "complete" if h["complete"] else f"{h['blocking']} blocking gap(s)"
-        print(f"  round {h['round']}: {result}; passed {h['passed']}")
+        where = f" [{h['milestone']}]" if h.get("milestone") else ""
+        print(f"  round {h['round']}{where}: {result}; passed {h['passed']}")
+
+
+def _loop_growth(state: loop_.LoopState, args: argparse.Namespace) -> None:
+    """Apply --roadmap, --grow and --vision (at start, or to a loop in progress: the
+    roadmap can be attached or replaced, and the grow cap raised, at any time)."""
+    if args.roadmap:
+        path = Path(args.roadmap).expanduser().resolve()
+        try:
+            loop_.parse_roadmap(path.read_text())
+        except OSError as e:
+            raise loop_.LoopError(f"cannot read the roadmap {path}: {e}") from None
+        state.roadmap = str(path)
+    if args.grow is not None:
+        if args.grow < 0:
+            raise loop_.LoopError("--grow must be 0 or more")
+        state.grow = args.grow
+    if args.vision:
+        state.vision = args.vision
+    if state.auto and state.grow > state.grown:
+        print(GROW_AUTO_WARNING, file=sys.stderr)
 
 
 def cmd_loop(args: argparse.Namespace) -> None:
@@ -549,9 +584,11 @@ def cmd_loop(args: argparse.Namespace) -> None:
                           "suite_cmd": args.suite_cmd, "image": args.image,
                           "runtime": args.runtime, "unsafe_host": args.unsafe_host,
                           "model": args.model, "reviewer_model": args.reviewer_model,
-                          "plan_budget": args.plan_budget_usd})
+                          "plan_budget": args.plan_budget_usd},
+                vision=plan.spec or plan.goal)
             if args.auto:
                 print(AUTO_WARNING, file=sys.stderr)
+            _loop_growth(state, args)
         else:
             state = loop_.LoopState.load(path)
             if bool(state.settings.get("unsafe_host")) != bool(args.unsafe_host):
@@ -565,6 +602,9 @@ def cmd_loop(args: argparse.Namespace) -> None:
                 loop_.stop(state)
                 state.save(path)
                 return _loop_status(state)
+            if args.auto:
+                raise loop_.LoopError("--auto is set when a loop starts, not when it continues")
+            _loop_growth(state, args)
             if args.approve:
                 loop_.approve(state)
             elif state.phase == loop_.PAUSED:
@@ -573,7 +613,10 @@ def cmd_loop(args: argparse.Namespace) -> None:
                 if left:
                     return _loop_status(state)
                 loop_.resume(state)
+            elif state.phase == loop_.DONE and loop_.reopen(state):
+                pass  # complete, but a roadmap or the lead has a milestone left
             elif state.phase in loop_.WAITING + loop_.FINAL:
+                state.save(path)
                 return _loop_status(state)
         state.save(path)
         loop_.drive(state, CliSteps(args.repo, args.state_dir), save=lambda s: s.save(path))
@@ -1138,11 +1181,20 @@ def parser() -> argparse.ArgumentParser:
     lp.add_argument("--goal", help="goal id to load the plan as (default: the plan's)")
     lp.add_argument("--budget-usd", type=float, default=5.0,
                     help="ceiling for the whole loop: every run and every revision")
-    lp.add_argument("--max-rounds", type=int, default=5, help="most plan revisions")
+    lp.add_argument("--max-rounds", type=int, default=5,
+                    help="most fix revisions per milestone")
     lp.add_argument("--plan-budget-usd", type=float, default=0.5, help="ceiling per revision")
     lp.add_argument("--auto", action="store_true",
                     help="UNMEASURED: put revised plans in without asking (escalations "
                          "still pause)")
+    lp.add_argument("--roadmap", help="Markdown file: each `## title` is a milestone to "
+                    "build after the plan is complete, in order; re-read every milestone, "
+                    "so add to it while the loop runs (also when continuing a loop)")
+    lp.add_argument("--grow", type=int, default=None, metavar="N",
+                    help="after the roadmap (or the plan), let the AI lead choose up to N "
+                         "more milestones itself toward the vision (default 0)")
+    lp.add_argument("--vision", help="what the product is for, for --grow (default: the "
+                    "roadmap's text before its first milestone, else the plan's spec)")
     lp.add_argument("--approve", action="store_true", help="accept the pending revised plan")
     lp.add_argument("--stop", action="store_true", help="end the loop")
     lp.add_argument("--status", action="store_true", help="show the loop and exit")

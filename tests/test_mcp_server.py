@@ -544,3 +544,24 @@ def test_loop_actions(cfg, fake_jobs):
     assert not failed and "--approve" in fake_jobs[0]
     with writer_lock(cfg.state_dir, "run"):
         assert "busy" in call(cfg, "loop", action="continue")[0]
+
+
+def test_loop_roadmap_and_grow_are_saved_and_passed_on(cfg, fake_jobs):
+    """The roadmap arrives as text (a client names no host path); growth without
+    auto still waits for approval, so it needs no launch flag."""
+    call(cfg, "save_plan", name="c1", plan=json.loads((EXAMPLES / "case1.json").read_text()))
+    text, failed = call(cfg, "loop_start", plan="c1", budget_usd=2, grow=2,
+                        roadmap="Kart game.\n## Track\nlaps\n", vision="karts")
+    assert not failed, text
+    argv = fake_jobs[0]
+    flags = dict(zip(argv[2::2], argv[3::2], strict=False))
+    assert flags["--roadmap"] == str(cfg.state_dir / "roadmap.md")
+    assert (cfg.state_dir / "roadmap.md").read_text().startswith("Kart game.")
+    assert flags["--grow"] == "2" and flags["--vision"] == "karts" and "--auto" not in argv
+    assert "no milestone" in call(cfg, "loop_start", plan="c1", budget_usd=1,
+                                  roadmap="no headings")[0]
+    assert call(cfg, "loop_start", plan="c1", budget_usd=1, grow=11)[1]
+    assert call(cfg, "loop_start", plan="c1", budget_usd=1, grow=True)[1]
+    text, failed = call(cfg, "loop", action="continue", roadmap="## Track\n## Boost\n")
+    assert not failed and "--roadmap" in fake_jobs[-1]
+    assert "Boost" in (cfg.state_dir / "roadmap.md").read_text()
