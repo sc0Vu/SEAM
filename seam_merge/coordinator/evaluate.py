@@ -6,7 +6,8 @@ the sandbox. The result is a list of gaps, each with its evidence:
 
 - `broken`: the task merged but its acceptance test fails on the merged tree;
 - `not done`: the task never merged (open, in flight, escalated, cancelled, or never
-  loaded);
+  loaded); for an escalated or cancelled one, with why: the human's ruling notes and
+  the escalation note, so the revision does not plan the same mistake again;
 - `unchecked`: its acceptance test could not run (not Python, or pytest did not run),
   so nothing is known;
 - `untested`: it merged with no acceptance test (listed, not blocking);
@@ -33,10 +34,13 @@ BLOCKING = ("broken", "not done", "unchecked")
 
 @dataclass(frozen=True)
 class TaskProgress:
-    """What the task store says about one plan task: its state and any proposals."""
+    """What the task store says about one plan task: its state, any proposals, and for
+    a task that did not merge, why (`why`: the human's latest ruling notes and the
+    escalation's own note), so a revision does not repeat what failed."""
 
     state: str
     proposals: tuple[str, ...] = ()
+    why: str = ""
 
 
 @dataclass(frozen=True)
@@ -78,7 +82,8 @@ def evaluate(plan: Plan, progress: dict[str, TaskProgress], snapshot: Path,
         if p is None:
             gaps.append(Gap(t["key"], "not done", "never loaded into the state dir"))
         elif p.state != "merged":
-            gaps.append(Gap(t["key"], "not done", f"state: {p.state}"))
+            gaps.append(Gap(t["key"], "not done", f"state: {p.state}"
+                            + (f"; why: {p.why}" if p.why else "")))
         elif not t.get("acceptance"):
             gaps.append(Gap(t["key"], "untested", "merged; the plan gives no acceptance "
                                                   "test, so nothing checked it"))

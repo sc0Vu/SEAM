@@ -351,8 +351,10 @@ def plan_goal(args: argparse.Namespace) -> tuple[str, list[dict] | None, tuple[s
 
 
 def plan_progress(state_dir: Path, goal: str) -> dict[str, TaskProgress]:
-    """Each plan key's latest task under `goal` in the state dir: its state and the
-    proposals its worker set aside. Empty when the state dir or the goal is absent."""
+    """Each plan key's latest task under `goal` in the state dir: its state, the
+    proposals its worker set aside and, if it did not merge, why (the human's latest
+    ruling notes, then the escalation note, cut short). Empty when the state dir or
+    the goal is absent."""
     db = state_dir / "seam.sqlite"
     if not db.exists():
         return {}
@@ -360,9 +362,23 @@ def plan_progress(state_dir: Path, goal: str) -> dict[str, TaskProgress]:
     try:
         tasks = sorted((t for t in store.list()
                         if t.spec.goal_id == goal and t.spec.plan_key), key=lambda t: t.id)
-        return {t.spec.plan_key: TaskProgress(str(t.state), tuple(t.proposals)) for t in tasks}
+        return {t.spec.plan_key: TaskProgress(str(t.state), tuple(t.proposals),
+                                              _why_not_merged(store, t)) for t in tasks}
     finally:
         store.close()
+
+
+def _why_not_merged(store: TaskStore, t) -> str:
+    """For a task that did not merge: the human's latest ruling notes (their words
+    for the re-plan), then the first line of the escalation note."""
+    if t.state not in (State.CANCELLED, State.NEEDS_HUMAN):
+        return ""
+    human = [r for r in store.runs(t.id) if r.role == "human" and r.notes.strip()]
+    parts = [f"human: {human[-1].notes.strip()}"] if human else []
+    note = (t.review_notes or "").strip().splitlines()
+    if note:
+        parts.append(f"escalated: {note[0]}")
+    return " / ".join(parts)[:500]
 
 
 def cmd_evaluate(args: argparse.Namespace) -> None:

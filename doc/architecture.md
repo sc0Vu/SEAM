@@ -1380,7 +1380,9 @@ plan_k ─▶ run ─▶ escalation? ─yes─▶ PAUSE for a human ruling (§3)
   evaluate`, 2026-11-29): the target commit is exported and every merged task's
   acceptance test runs there in the sandbox (no network, no model call). Gaps:
   `broken` (merged, acceptance fails, with the failure), `not done` (the task's
-  state, or never loaded), `unchecked` (the test could not run), and, not blocking,
+  state, or never loaded; for an escalated or cancelled task also why: the human's
+  latest ruling notes and the escalation note's first line, so an unattended revision
+  does not repeat what failed), `unchecked` (the test could not run), and, not blocking,
   `untested` (merged with no acceptance test) and `proposal` (a worker's set-aside
   work, its own words). Complete = no broken, not-done or unchecked gap.
   `revision_goal` turns the gaps into the planner's next instruction (passing work

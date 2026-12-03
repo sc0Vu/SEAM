@@ -112,3 +112,37 @@ def test_seam_evaluate_end_to_end(tmp_path, monkeypatch, capsys):
     assert "acceptance passes: shout" in text and "NOT DONE count: state: needs_human" in text
     assert "NOT COMPLETE: 1 gap(s)" in text
     assert json.loads(out.read_text())["complete"] is False
+
+
+def test_a_cancelled_task_tells_the_revision_why(tmp_path):
+    """The racing loop (2026-12-03): task 32's spec reused an id the page already had;
+    the merge-time suite caught it and a human cancelled it. A gap saying only "state:
+    cancelled" lets an unattended revision plan the same mistake again, so the
+    human's ruling notes and the escalation note go into the gap."""
+    from seam_merge.coordinator import escalation
+    from seam_merge.engine.states import Event, State
+    from seam_merge.engine.task import TaskSpec
+    from seam_merge.store import TaskStore
+
+    store = TaskStore(tmp_path / "seam.sqlite")
+    t = store.create(TaskSpec(goal_id="racer", type="backend", description="d",
+                              file_scope=("menu.py",), plan_key="menu"))
+    store.create(TaskSpec(goal_id="racer", type="backend", description="d",
+                                 file_scope=("hud.py",), plan_key="hud"))
+    store.claim("w1", "backend")
+    for e in (Event.START, Event.SUBMIT, Event.PICKUP, Event.APPROVE, Event.ENQUEUE,
+              Event.TAKE):
+        store.transition(t.id, e)
+    store.transition(t.id, Event.MERGE_CONFLICT,
+                     review_notes="full suite failed on the merged tree\n--- tail ---")
+    assert store.get(t.id).state is State.NEEDS_HUMAN
+    escalation.cancel(store, t.id, "spec reuses id=track; use id=track-select")
+    store.close()
+    progress = cli.plan_progress(tmp_path, "racer")
+    assert progress["menu"].state == "cancelled"
+    assert progress["menu"].why == ("human: spec reuses id=track; use id=track-select / "
+                                    "escalated: full suite failed on the merged tree")
+    assert progress["hud"].why == ""  # not escalated or cancelled: nothing to explain
+    ev = evaluate(plan_from_dict({"goal": "racer", "tasks": [task("menu")]}), progress,
+                  tmp_path, LocalPytest())
+    assert "use id=track-select" in revision_goal(ev)
