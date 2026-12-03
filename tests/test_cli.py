@@ -360,3 +360,27 @@ def test_write_plan_in_place_keeps_the_previous_version(tmp_path):
     assert out.read_text() == "new"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["test3.json", "test3.prev.json"]
     assert cli.write_plan(tmp_path / "fresh.json", "x") is None  # a new plan: no copy
+
+
+def test_status_offers_and_the_cli_takes_allowed_tests(tmp_path, capsys):
+    """The gate refused a rewritten test: status names `rereview --allow-test`, and the
+    ruling sends the branch back to review with the test allowed."""
+    from seam_merge.engine.usage import RunRecord, Usage
+    from seam_merge.reviewer.gate import REWROTE_TESTS
+    from seam_merge.store import TaskStore
+
+    state = str(tmp_path / "s")
+    _escalated_store(state)
+    s = TaskStore(Path(state) / "seam.sqlite")
+    scope = s.get(1).spec.file_scope[0]
+    s.record_run(RunRecord(1, "gate", "gate", "reject", 0.0, Usage(), f"{REWROTE_TESTS}:"))
+    s.close()
+    capsys.readouterr()
+    assert cli.main(["status", "--state-dir", state]) == 0
+    assert "rereview --task 1 --allow-test" in capsys.readouterr().out
+    test_id = f"{scope}::test_x"
+    assert cli.main(["rereview", "--state-dir", state, "--task", "1",
+                     "--allow-test", test_id]) == 0
+    s = TaskStore(Path(state) / "seam.sqlite")
+    assert s.get(1).state.value == "submitted" and test_id in s.get(1).spec.may_change_tests
+    s.close()

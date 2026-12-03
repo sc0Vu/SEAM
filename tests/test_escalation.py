@@ -8,6 +8,7 @@ from seam_merge.engine.errors import IllegalTransition
 from seam_merge.engine.states import Event, State
 from seam_merge.engine.task import TaskSpec
 from seam_merge.engine.usage import RunRecord, Usage
+from seam_merge.reviewer.gate import REWROTE_TESTS
 from seam_merge.store import TaskStore
 
 
@@ -158,3 +159,63 @@ def test_rereview_is_only_for_environment_failures(store, make):
     with pytest.raises(EscalationError, match="nothing to re-review"):
         escalation.rereview(store, t.id)
     assert store.get(t.id).state is State.NEEDS_HUMAN
+
+
+# -- allow_tests: the plan missed tests the task had to rewrite (racing, 2026-12-04) ------
+
+def escalated_for_rewritten_tests(store):
+    """The gate refused a rewritten pre-existing test until the retry bound: the task
+    (make the tracks longer) contradicted a test pinning the old length."""
+    t = store.create(TaskSpec(goal_id="g", type="backend", description="longer tracks",
+                              file_scope=("racing/game.py", "tests/test_game*.py"),
+                              may_change_tests=("tests/test_game.py::test_a",)))
+    store.claim("w1", "backend")
+    store.transition(t.id, Event.START)
+    while store.get(t.id).state is not State.NEEDS_HUMAN:
+        run(store, t.id, "worker", "diff")
+        store.transition(t.id, Event.SUBMIT)
+        store.transition(t.id, Event.PICKUP)
+        store.record_run(RunRecord(t.id, "gate", "gate", "reject", 0.0, Usage(),
+                                   f"{REWROTE_TESTS}:\n  changed: {BOOST}"))
+        store.transition(t.id, Event.REQUEST_CHANGES, review_notes="rewrote tests")
+    return store.get(t.id)
+
+
+BOOST = "tests/test_game_boost.py::test_pads_valid_deterministic"
+
+
+def test_rereview_with_allowed_tests_widens_the_list_and_judges_again(store):
+    t = escalated_for_rewritten_tests(store)
+    assert escalation.rewrote_tests(store, t.id) and not escalation.approved_as_is(store, t.id)
+    back = escalation.rereview(store, t.id, "they pin the old length", allow_tests=(BOOST,))
+    assert back.state is State.SUBMITTED  # the whole gate again: no review is skipped
+    assert back.spec.may_change_tests == ("tests/test_game.py::test_a", BOOST)
+    ruling = store.runs(t.id)[-1]
+    assert (ruling.role, ruling.outcome) == ("human", "rereview") and BOOST in ruling.notes
+
+
+@pytest.mark.parametrize("bad, why", [
+    ("tests/test_game_boost.py", "not a test id"),
+    ("tests/other.py::test_x", "outside task"),
+])
+def test_allowed_tests_must_be_test_ids_the_task_could_change(store, bad, why):
+    t = escalated_for_rewritten_tests(store)
+    with pytest.raises(EscalationError, match=why):
+        escalation.rereview(store, t.id, allow_tests=(bad,))
+    after = store.get(t.id)
+    assert after.state is State.NEEDS_HUMAN
+    assert after.spec.may_change_tests == ("tests/test_game.py::test_a",)
+
+
+def test_rework_can_allow_tests_too(store):
+    t = escalated_for_rewritten_tests(store)
+    back = escalation.rework(store, t.id, "update the lengths", allow_tests=(BOOST,))
+    assert back.state is not State.NEEDS_HUMAN and BOOST in back.spec.may_change_tests
+    assert "allowed to rewrite" in store.runs(t.id)[-1].notes
+
+
+def test_only_an_escalated_task_can_have_its_tests_widened(store):
+    from seam_merge.engine.errors import StaleState
+    t = new(store)
+    with pytest.raises(StaleState):
+        store.allow_tests(t.id, ["f0.py::test_x"])

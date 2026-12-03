@@ -201,7 +201,7 @@ merging ─clean─▶ merged                               (→ wake lead)
 merging ─textual or semantic conflict─▶ needs_human
 needs_human ─resolve(human)─▶ queued_for_merge   (approved branch, fine as-is)
 needs_human ─rework(human, with notes)─▶ in_progress     (attempts reset to 0)
-needs_human ─rereview(human, env fixed)─▶ submitted     (same branch, judged again)
+needs_human ─rereview(human, env fixed or tests allowed)─▶ submitted  (same branch, judged again)
 (attempts exceeded on review/fail/scope request) ─▶ needs_human
 any non-terminal except merging ─cancel(lead)─▶ cancelled   (cascades to dependents)
 on restart: task in `merging` ─merge commit on main─▶ merged
@@ -254,10 +254,20 @@ These are the only way a task leaves `needs_human`.
   `rework` or `cancel`. The merge-time full suite still runs after a `resolve`.
 - `rework` requires notes, which reach the worker as its feedback ("From a human: …"),
   since without new guidance it would repeat the loop that escalated.
-- `rereview` is allowed only when the latest non-human run is an environment failure
+- `rereview` is allowed when the latest non-human run is an environment failure
   (`env_fail`): the branch was never judged. After the human fixes the sandbox (e.g. a
   custom `--image`), the unchanged branch goes back to `submitted` and through the
   whole gate again, so it can never skip a review.
+- `rereview --allow-test PATH::NAME` (and `rework --allow-test`) answer a gate that
+  refused rewritten pre-existing tests: the human rules that the lead's
+  `may_change_tests` missed them (e.g. tests pinning a value the task was asked to
+  change), so they join the task's list (`TaskStore.allow_tests`, only in
+  `needs_human`). Each must be a `path::name` id inside the task's file_scope. The
+  branch then goes through the whole gate again, the reviewer included, so widening
+  the list never skips a review; and only a human can widen it. `status` offers it
+  when the latest verdict was that refusal. Seen on racing (2026-12-04): a "longer
+  tracks" task escalated because two tests pinned the old lengths and the plan had not
+  listed them; no ruling could land it, and `resolve` correctly refused.
 - `cancel` cascades to dependents as above.
 
 Each ruling is recorded as a `runs` row (role `human`, cost 0). `status` lists the

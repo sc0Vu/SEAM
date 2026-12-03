@@ -275,6 +275,21 @@ class TaskStore:
                 raise StaleState(task_id)
         return self.get(task_id)
 
+    def allow_tests(self, task_id: int, tests: list[str]) -> Task:
+        """Add `tests` to an escalated task's `may_change_tests`: a human's ruling that
+        the plan should have let it rewrite them (the lead's list was incomplete). Only
+        in `needs_human`, so no machine step can widen the list."""
+        with self._tx() as db:
+            row = db.execute("SELECT may_change_tests FROM tasks WHERE id = ? AND state = ?",
+                             (task_id, State.NEEDS_HUMAN)).fetchone()
+            if row is None:
+                raise StaleState(task_id)
+            have = json.loads(row["may_change_tests"])
+            merged = have + [t for t in tests if t not in have]
+            db.execute("UPDATE tasks SET may_change_tests = ? WHERE id = ?",
+                       (json.dumps(merged), task_id))
+        return self.get(task_id)
+
     def record_merge_commit(self, task_id: int, base_sha: str, merge_sha: str) -> Task:
         """Record the merge about to be published, BEFORE main is moved (invariant 12).
 

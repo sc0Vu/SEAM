@@ -1254,6 +1254,9 @@ def _rulings(store: TaskStore, task_id: int) -> str:
         options.insert(0, f"resolve --task {task_id}")
     if escalation.env_failed(store, task_id):
         options.insert(0, f"rereview --task {task_id} (after fixing the sandbox image)")
+    elif escalation.rewrote_tests(store, task_id):
+        options.insert(0, f"rereview --task {task_id} --allow-test <id> (if the plan "
+                          "should have let it rewrite those tests)")
     return " | ".join(options)
 
 
@@ -1265,14 +1268,16 @@ def cmd_resolve(args: argparse.Namespace) -> None:
 
 def cmd_rework(args: argparse.Namespace) -> None:
     with writer_lock(args.state_dir, "rework"):
-        t = escalation.rework(_store(args.state_dir), args.task, args.notes)
+        t = escalation.rework(_store(args.state_dir), args.task, args.notes,
+                              tuple(args.allow_test or ()))
     print(f"task {t.id} -> {t.state}: the next `run` sends it back to {t.owner} "
           "with your notes")
 
 
 def cmd_rereview(args: argparse.Namespace) -> None:
     with writer_lock(args.state_dir, "rereview"):
-        t = escalation.rereview(_store(args.state_dir), args.task, args.notes)
+        t = escalation.rereview(_store(args.state_dir), args.task, args.notes,
+                                tuple(args.allow_test or ()))
     print(f"task {t.id} -> {t.state}: the next `run` reviews its branch again")
 
 
@@ -1545,8 +1550,9 @@ def parser() -> argparse.ArgumentParser:
          "needs no edits (the full suite still runs at merge)", "why (recorded)"),
         ("rework", cmd_rework, "send an escalated task back to its worker with notes",
          "guidance for the worker (required)"),
-        ("rereview", cmd_rereview, "review an escalated task's branch again, after "
-         "fixing the sandbox environment its tests could not run in", "why (recorded)"),
+        ("rereview", cmd_rereview, "review an escalated task's branch again: after "
+         "fixing the sandbox environment its tests could not run in, or with "
+         "--allow-test", "why (recorded)"),
         ("cancel", cmd_cancel, "cancel a task and every task that depends on it",
          "why (recorded)"),
     ):
@@ -1554,6 +1560,11 @@ def parser() -> argparse.ArgumentParser:
         common(h)
         h.add_argument("--task", type=int, required=True)
         h.add_argument("--notes", default="", required=name == "rework", help=notes_help)
+        if name in ("rereview", "rework"):
+            h.add_argument("--allow-test", action="append", metavar="PATH::NAME",
+                           help="your ruling that the plan should have let the task "
+                                "rewrite this pre-existing test (repeatable; as the gate "
+                                "names it)")
         h.set_defaults(func=func)
     return p
 

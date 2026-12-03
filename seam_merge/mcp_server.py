@@ -184,11 +184,23 @@ def resolve(cfg: Config, args: dict) -> str:
 
 
 def rework(cfg: Config, args: dict) -> str:
-    return _cli(cfg, "rework", "--task", _task(args), "--notes", _notes(args))
+    return _cli(cfg, "rework", "--task", _task(args), "--notes", _notes(args),
+                *_allow_tests(args))
+
+
+def _allow_tests(args: dict) -> list[str]:
+    """`allow_tests` (test ids, a list or one per line) as --allow-test flags."""
+    tests = args.get("allow_tests", [])
+    if isinstance(tests, str):
+        tests = tests.replace(",", "\n").splitlines()
+    if not isinstance(tests, list) or not all(isinstance(t, str) for t in tests):
+        raise ToolError("allow_tests must be test ids (path::name)")
+    return [a for t in tests if t.strip() for a in ("--allow-test", t.strip())]
 
 
 def rereview(cfg: Config, args: dict) -> str:
-    return _cli(cfg, "rereview", "--task", _task(args), "--notes", _notes(args))
+    return _cli(cfg, "rereview", "--task", _task(args), "--notes", _notes(args),
+                *_allow_tests(args))
 
 
 def cancel(cfg: Config, args: dict) -> str:
@@ -786,6 +798,10 @@ GROWTH = {
                             "(each waits for approval unless auto)"},
     "vision": {"type": "string", "description": "what the product is for (for grow)"}}
 
+ALLOW_TESTS = {"allow_tests": {"type": "array", "items": {"type": "string"},
+                               "description": "test ids (path::name, as the gate names "
+                               "them) the task may rewrite: your ruling that the plan "
+                               "missed them"}}
 MERGE_STYLE = {"merge_style": {"type": "string", "enum": list(MERGE_STYLES),
                                "description": "merge (default): a merge commit per task; "
                                "rebase: the task's commits replayed onto the target, "
@@ -812,12 +828,14 @@ TOOLS = [
     Tool("rework", "Send an escalated task back to a worker with guidance; its retry "
          "budget restarts. The next run picks it up.",
          {"properties": {**TASK, "notes": {"type": "string", "minLength": 1,
-                                           "description": "guidance for the worker"}},
+                                           "description": "guidance for the worker"},
+                         **ALLOW_TESTS},
           "required": ["task", "notes"]}, rework),
-    Tool("rereview", "Review an escalated task's unchanged branch again, after the "
-         "sandbox environment its tests could not run in has been fixed. Only for "
-         "tasks escalated by such an environment failure.",
-         {"properties": {**TASK, **NOTES}, "required": ["task"]}, rereview),
+    Tool("rereview", "Review an escalated task's unchanged branch again: after the "
+         "sandbox environment its tests could not run in has been fixed, or with "
+         "allow_tests, your ruling that the plan should have let it rewrite those "
+         "pre-existing tests (the gate refused them).",
+         {"properties": {**TASK, **NOTES, **ALLOW_TESTS}, "required": ["task"]}, rereview),
     Tool("cancel", "Cancel a task and every task that depends on it.",
          {"properties": {**TASK, **NOTES}, "required": ["task"]}, cancel, destructive=True),
     Tool("clarify", "Before planning: ask the planner what the goal leaves open "

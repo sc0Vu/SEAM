@@ -37,6 +37,10 @@ from seam_merge.reviewer.context import split_diff, view
 from seam_merge.reviewer.existing_tests import changed_tests, is_test_file
 from seam_merge.sandbox.base import Sandbox
 
+# How a rejection for rewritten pre-existing tests begins; a human's `rereview` or
+# `rework` with --allow-test answers it (coordinator.escalation).
+REWROTE_TESTS = "you rewrote pre-existing tests this task does not allow changing"
+
 _OUTPUT_TAIL = 4000
 DEFAULT_CONTEXT_CHARS = 200_000  # original-file context per review, ~50k tokens
 PROBE_DIR = "seam_probes"
@@ -133,7 +137,7 @@ class ReviewGate:
         if rewritten:
             listed = "\n".join(f"  {how}: {tid}" for tid, how in rewritten.items())
             return Verdict(False, (
-                "you rewrote pre-existing tests this task does not allow changing:\n"
+                f"{REWROTE_TESTS}:\n"
                 f"{listed}\nThey record current behavior, which the task must keep. "
                 "Restore each one's original statements; you may add assertions or new "
                 "tests. If the task truly cannot be done without changing that behavior, "

@@ -635,3 +635,13 @@ def test_merge_style_reaches_runs_and_loops_and_only_its_two_values(cfg, fake_jo
     assert "--merge-style" not in fake_jobs[-1]  # the CLI's default: merge
     text, failed = call(cfg, "run", budget_usd=1, merge_style="squash")
     assert failed and "merge_style" in text
+
+
+def test_rereview_and_rework_pass_allowed_tests_as_flags(cfg, monkeypatch):
+    seen = []
+    monkeypatch.setattr(M, "_cli", lambda cfg, *argv: seen.append(argv) or "ok")
+    assert not call(cfg, "rereview", task=5, allow_tests=["t.py::a", "t.py::b"])[1]
+    assert seen[-1][-4:] == ("--allow-test", "t.py::a", "--allow-test", "t.py::b")
+    assert not call(cfg, "rework", task=5, notes="n", allow_tests="t.py::a\nt.py::b")[1]
+    assert seen[-1][-4:] == ("--allow-test", "t.py::a", "--allow-test", "t.py::b")
+    assert call(cfg, "rereview", task=5, allow_tests=[3])[1]

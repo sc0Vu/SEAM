@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`rereview --allow-test PATH::NAME`** (and on `rework`; MCP `allow_tests`). When
+  the review gate refuses a rewritten pre-existing test that the plan should have let
+  the task change, a human can now allow it; the branch is reviewed again in full.
+  Before, no ruling could land such a task, only cancel it. `status` offers it.
 - **`--merge-style rebase`** (run, loop; MCP `merge_style`; seam-ui). A task's own
   commits are replayed onto the target instead of a merge commit, so history stays
   linear. Both gates are unchanged: the full suite runs on the replayed tip, which is

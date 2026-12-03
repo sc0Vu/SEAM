@@ -9,10 +9,14 @@ A task in `needs_human` stays there until a person rules on it. The three ruling
   resolved, so no branch merges without an approving review.
 - `rework`: send the task back to its worker and branch with the human's notes as
   feedback; the retry budget restarts (the human replaced the loop that exhausted it).
-- `rereview`: the task escalated because its tests could not run in the sandbox
-  (an environment fault, e.g. a missing toolchain); once the human has fixed the
-  environment, send the unchanged branch back to review. Allowed only when the latest
-  machine verdict was that environment failure, so it can never skip a review.
+  With `allow_tests`, those tests join its `may_change_tests` first, as for
+  `rereview`.
+- `rereview`: send the unchanged branch back through the whole review gate. Either
+  the task's tests could not run in the sandbox (an environment fault, e.g. a missing
+  toolchain) and the human has fixed it; or, with `allow_tests`, the human rules that
+  the plan should have let the task rewrite those pre-existing tests (e.g. tests that
+  pin a value the task was asked to change), so they join its `may_change_tests`.
+  Either way the branch is judged again, so it can never skip a review.
 - `cancel`: drop the task (and, by cascade, every task that depends on it).
 
 Every ruling is recorded in the `runs` table (role `human`, no cost), so the history
@@ -22,9 +26,11 @@ shows who decided what. Callers hold the state dir's writer lock (`store.lock`).
 from __future__ import annotations
 
 from seam_merge.engine.errors import SeamError
+from seam_merge.engine.scope import path_in_scope
 from seam_merge.engine.states import Event, State
 from seam_merge.engine.task import Task
 from seam_merge.engine.usage import RunRecord, Usage
+from seam_merge.reviewer.gate import REWROTE_TESTS
 from seam_merge.store.sqlite import TaskStore
 
 HUMAN = "human"  # role and agent id of a human ruling in the runs table
@@ -48,25 +54,39 @@ def resolve(store: TaskStore, task_id: int, notes: str = "") -> Task:
     return done
 
 
-def rework(store: TaskStore, task_id: int, notes: str) -> Task:
-    """Send an escalated task back to its worker, with the human's guidance."""
+def rework(store: TaskStore, task_id: int, notes: str,
+           allow_tests: tuple[str, ...] = ()) -> Task:
+    """Send an escalated task back to its worker, with the human's guidance (and, with
+    `allow_tests`, leave to rewrite those pre-existing tests)."""
     task = _escalated(store, task_id)
     if not notes.strip():
         raise EscalationError("rework needs notes for the worker: without new guidance "
                               "it would repeat the loop that escalated")
+    tests = _checked_tests(task, allow_tests)
+    if tests:
+        store.allow_tests(task_id, tests)
+        notes += "\nallowed to rewrite: " + ", ".join(tests)
     done = store.transition(task.id, Event.REWORK, review_notes=f"From a human: {notes}")
     _record(store, task_id, "rework", notes)
     return done
 
 
-def rereview(store: TaskStore, task_id: int, notes: str = "") -> Task:
-    """Send an escalated task's unchanged branch back to review after an environment
-    failure has been fixed."""
+def rereview(store: TaskStore, task_id: int, notes: str = "",
+             allow_tests: tuple[str, ...] = ()) -> Task:
+    """Send an escalated task's unchanged branch back to review: after an environment
+    failure has been fixed, or with `allow_tests` (test ids `path::name`, each in the
+    task's file_scope) added to what the task may rewrite."""
     task = _escalated(store, task_id)
-    if not env_failed(store, task_id):
+    tests = _checked_tests(task, allow_tests)
+    if not tests and not env_failed(store, task_id):
         raise EscalationError(
             f"task {task_id} did not escalate because its tests could not run, so there "
-            "is nothing to re-review; use `resolve`, `rework` with notes, or `cancel`")
+            "is nothing to re-review as it is; if the plan should have let it rewrite "
+            "some existing tests, name them with --allow-test; else use `resolve`, "
+            "`rework` with notes, or `cancel`")
+    if tests:
+        store.allow_tests(task_id, tests)
+        notes = (notes + "\n" if notes else "") + "allowed to rewrite: " + ", ".join(tests)
     done = store.transition(task.id, Event.REREVIEW)
     _record(store, task_id, "rereview", notes)
     return done
@@ -95,6 +115,28 @@ def env_failed(store: TaskStore, task_id: int) -> bool:
     machine = [r for r in store.runs(task_id) if r.role != HUMAN]
     return bool(machine) and machine[-1].role in _REVIEW_ROLES \
         and machine[-1].outcome == "env_fail"
+
+
+def rewrote_tests(store: TaskStore, task_id: int) -> bool:
+    """True if the latest non-human run is the gate refusing rewritten pre-existing
+    tests: a ruling may allow them (`allow_tests`)."""
+    machine = [r for r in store.runs(task_id) if r.role != HUMAN]
+    return bool(machine) and machine[-1].role in _REVIEW_ROLES \
+        and machine[-1].outcome == "reject" and machine[-1].notes.startswith(REWROTE_TESTS)
+
+
+def _checked_tests(task: Task, allow_tests: tuple[str, ...]) -> list[str]:
+    """`allow_tests` stripped, each a `path::name` test id inside the task's scope."""
+    tests = [t.strip() for t in allow_tests if t.strip()]
+    for t in tests:
+        path, sep, name = t.partition("::")
+        if not sep or not path or not name:
+            raise EscalationError(f"{t!r} is not a test id (path::name, as the gate "
+                                  "names it)")
+        if not path_in_scope(path, task.spec.file_scope):
+            raise EscalationError(f"{path} is outside task {task.id}'s file_scope, so it "
+                                  "could not have changed it")
+    return tests
 
 
 def _escalated(store: TaskStore, task_id: int) -> Task:

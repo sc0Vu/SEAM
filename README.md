@@ -171,6 +171,7 @@ and free the branch: `git commit --allow-empty -m "initial commit" && git checko
 | `seam resolve --task N` | requeue an escalated task whose branch a review approved (it escalated at merge); the full suite still runs |
 | `seam rework --task N --notes "…"` | send an escalated task back to a worker with your guidance |
 | `seam rereview --task N` | after fixing the sandbox image, review a task whose tests could not run in it |
+| `seam rereview --task N --allow-test PATH::NAME` | the gate refused a rewritten existing test the plan should have allowed (e.g. one pinning a value the task changes): allow it and review the branch again. Also on `rework`; MCP `allow_tests` |
 | `seam cancel --task N` | cancel a task and everything that depends on it |
 | `seam amend --from-goal A --plan new.json` | change direction: cancel goal A's unstarted tasks, keep merged and in-flight work, load the new plan; A's spend counts toward the new goal's budget |
 
