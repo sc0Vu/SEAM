@@ -809,3 +809,17 @@ def test_a_loop_with_worker_network_passes_it_to_every_run(tmp_path, monkeypatch
     s.settings["worker_network"] = False
     steps.run(s)
     assert "--worker-network" not in calls[-1]
+
+
+def test_a_loop_on_a_revision_plan_uses_the_goal_it_was_loaded_as(capsys):
+    """racing (2026-12-04): plans/racing-game-polish-r8-b.json says goal
+    "racing-game-polish" inside, but was loaded as racing-game-polish-r8-b; a loop
+    started on it without --goal re-planned merged work."""
+    # The first plan's goal is loaded too, but holds other tasks (the real case).
+    taken = {"racing-game-polish", "racing-game-polish-r8-b", "racing-game-polish-r2"}
+    assert cli._loaded_goal_of("p/racing-game-polish-r8-b.json", "racing-game-polish",
+                               taken, False) == "racing-game-polish-r8-b"
+    assert "loaded as goal 'racing-game-polish-r8-b'" in capsys.readouterr().out
+    assert cli._loaded_goal_of("p/x-r2.json", "x", {"x", "x-r2"}, True) is None  # its own
+    assert cli._loaded_goal_of("p/plan.json", "x", set(), False) is None  # a new plan
+    assert cli._loaded_goal_of("p/x.json", "x", {"x"}, False) is None

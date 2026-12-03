@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fix: a loop started on a revision plan re-planned merged work.** A loop's
+  revision `plans/<goal-id>.json` keeps the first plan's goal inside, so a new loop on
+  it without `--goal` looked for its tasks under the wrong goal. It now uses the goal
+  the file was loaded as, and says so.
 - **The web, kept away from code-writing agents (doc §16).**
   - `seam research --question … --out r.md`: a researcher with only web search and
     fetch, over an empty directory (no repository, no shell), behind the credential

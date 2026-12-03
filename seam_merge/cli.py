@@ -636,6 +636,23 @@ def _loop_lock(state_dir: Path):
         os.close(fd)
 
 
+def _loaded_goal_of(plan_path: str, plan_goal: str, taken: set[str],
+                    own_goal_has_its_tasks: bool) -> str | None:
+    """The goal id a plan file was loaded as, when it is not the plan's own `goal`: a
+    loop's revision `plans/<goal-id>.json` keeps the first plan's goal inside, but its
+    tasks were loaded as `<goal-id>`. Starting a loop on it without --goal looked for
+    tasks under the wrong id, found none, and re-planned merged work (racing,
+    2026-12-04). None when the plan's own goal holds its tasks, or the file's stem is
+    not a loaded goal. (The plan's own goal may well be loaded, with other tasks: the
+    first plan of the loop it came from.)"""
+    stem = Path(plan_path).stem
+    if own_goal_has_its_tasks or stem == plan_goal or stem not in taken:
+        return None
+    print(f"plan {Path(plan_path).name} was loaded as goal {stem!r} (its own goal "
+          f"{plan_goal!r} is not loaded): using {stem!r}; pass --goal to choose another")
+    return stem
+
+
 def _fresh_loop_name(state_dir: Path, name: str, taken: set[str]) -> str:
     """A name no earlier loop in this state dir used: its revisions are goals
     `<name>-r<k>` and plan files `plans/<name>-r<k>.json`, so a reused name would
@@ -724,6 +741,12 @@ def cmd_loop(args: argparse.Namespace) -> None:
                 raise loop_.LoopError("a loop is in progress in this state dir: continue it "
                                       "(`seam loop`), or end it with --stop first")
             plan = load_plan(args.plan)
+            if not args.goal:
+                steps = CliSteps(args.repo, args.state_dir)
+                keys = {t["key"] for t in plan.tasks}
+                mine = {t.spec.plan_key for t in steps._goal_tasks(plan.goal)} & keys
+                args.goal = _loaded_goal_of(args.plan, plan.goal, steps.taken_goals(),
+                                            bool(mine))
             name = re.sub(r"[^A-Za-z0-9_.-]+", "-", args.goal or plan.goal).strip("-.")[:40] \
                 or "loop"
             name = _fresh_loop_name(args.state_dir, name,

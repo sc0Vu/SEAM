@@ -1451,7 +1451,11 @@ and budgets apply unchanged. Names never collide: a new loop's `<name>` is suffi
 it, and a revision takes the first free `<name>-r<k>`, `-r<k>-b`, ... (neither a goal
 the store has nor an existing plan file), so a loop never overwrites another's plan
 nor hits `GoalAlreadyLoaded` (found 2026-12-04: a second loop on a plan with the same
-goal tried to load `racing-game-polish-r2` again). The loop
+goal tried to load `racing-game-polish-r2` again). A loop started on a revision plan
+(`plans/<goal-id>.json`, whose `goal` field is still the first plan's) without
+`--goal` uses `<goal-id>` when the plan's own goal does not hold its tasks and
+`<goal-id>` is loaded, and says so; before, it found no tasks, called them "never
+loaded", and re-planned merged work. The loop
 holds only its own `loop.lock`, never the writer lock. Budget: one ceiling for runs
 and revisions together (run spend carries across amended goals, §8; revision cost is
 read from the plan file's `cost_usd`). Phases that wait for the human: `approve`
