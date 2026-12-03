@@ -245,3 +245,51 @@ def test_the_plan_file_records_the_stack():
 
 def test_the_clarifier_is_told_not_to_ask_about_the_stack():
     assert "never ask about it" in ClaudeCodeClarifier(FakeSandbox("")).command("g")
+
+
+def test_seam_research_writes_a_report_from_an_empty_dir_behind_an_open_proxy(
+        tmp_path, monkeypatch, capsys):
+    """In a container the researcher's proxy is the open one (it needs the web); the
+    researcher is handed an empty directory, never the repository."""
+    from seam_merge import cli
+    from seam_merge.planners.claude_code import ResearchReport, research_cost
+    seen = {}
+
+    class FakeProxy:
+        network, open = "seam-open", True
+
+        def __init__(self, credential, image, token_cap=None, eng=None, open=False):
+            seen["open"] = open
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def worker_env(self):
+            return {"ANTHROPIC_BASE_URL": "http://proxy"}
+
+    class FakeResearcher:
+        def __init__(self, box, model=None, max_budget_usd=0.5):
+            seen["network"] = box.network
+
+        def research(self, question, empty_dir, context=""):
+            seen["files"] = list(empty_dir.iterdir())
+            return ResearchReport(question, "three.js is MIT",
+                                  ({"url": "https://t", "title": "t"},), 0.12)
+
+    monkeypatch.setattr(cli, "select_credential", lambda: "ANTHROPIC_API_KEY")
+    monkeypatch.setattr(cli, "preflight_sandbox", lambda args, box: None)
+    monkeypatch.setattr(cli, "check_proxy", lambda args, proxy, d: None)
+    monkeypatch.setattr(cli, "_report_proxy", lambda proxy: None)
+    monkeypatch.setattr(cli, "CredentialProxyContainer", FakeProxy)
+    monkeypatch.setattr(cli, "ClaudeCodeResearcher", FakeResearcher)
+    out = tmp_path / "r.md"
+    assert cli.main(["research", "--state-dir", str(tmp_path / "s"), "--question",
+                     "Which 3D library?", "--out", str(out)]) == 0
+    assert seen == {"open": True, "network": "seam-open", "files": []}
+    assert "three.js is MIT" in out.read_text() and research_cost(out.read_text()) == 0.12
+    assert "--research" in capsys.readouterr().out
+    assert cli.main(["research", "--state-dir", str(tmp_path / "s"), "--question", "q",
+                     "--out", str(out)]) == 1  # never overwrites a report

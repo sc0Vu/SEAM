@@ -19,6 +19,8 @@ What keeps it safe and bounded (invariants 9 and 11, the budget cap):
 - an acceptance test that has never passed, even after a revision aimed at it merged,
   PAUSES the loop: the test may be the thing that is wrong, which only a human can
   tell (`drop_test` is that ruling);
+- a roadmap milestone titled "research ..." is done by the web researcher (doc §16):
+  no tasks, no code; its report goes to every later plan as data;
 - it stops when the plan is complete (and no milestone is left to grow into), when
   the budget (runs + planning) is spent, after `max_rounds` fix revisions within one
   milestone, once the lead has chosen `grow` milestones, or when a revision made no
@@ -81,6 +83,10 @@ class LoopState:
     pending_milestone: str = ""  # the milestone `pending` was drafted for
     pending_grown: bool = False  # ... and whether the lead chose it
     dropped: list[dict] = field(default_factory=list)  # carried tests a human dropped
+    # Web research reports ({"title", "path"}) from research milestones; every later
+    # plan gets them as data. `web`: research milestones run the web researcher.
+    research: list[dict] = field(default_factory=list)
+    web: bool = True
 
     def save(self, path: Path) -> None:
         tmp = path.with_name(f".{path.name}.tmp")
@@ -246,6 +252,31 @@ def parse_roadmap(text: str) -> tuple[str, list[tuple[str, str]]]:
     return "\n".join(preamble).strip(), milestones
 
 
+def is_research(title: str) -> bool:
+    """A roadmap milestone whose title starts with "research" is done by the web
+    researcher (doc §16), not by a plan of tasks."""
+    return title.strip().lower().startswith("research")
+
+
+def next_research(state: LoopState, roadmap_text: str | None) -> tuple[str, str] | None:
+    """The next roadmap milestone, if it is a research one and the loop may use the
+    web: (title, body). Order is kept: research runs when its turn comes."""
+    if not state.web or roadmap_text is None or state.run_budget() <= 0:
+        return None
+    for title, body in parse_roadmap(roadmap_text)[1]:
+        if title not in state.milestones_done:
+            return (title, body) if is_research(title) else None
+    return None
+
+
+def after_research(state: LoopState, title: str, path: str, cost_usd: float) -> None:
+    """A research milestone is done: keep its report for every later plan, count its
+    cost as planning, and stay in GROW for the next milestone."""
+    state.planning_usd += cost_usd
+    state.research.append({"title": title, "path": path})
+    state.milestones_done.append(title)
+
+
 def next_milestone(state: LoopState, roadmap_text: str | None) -> str | None:
     """The plan is complete: choose what to build next and return the planner's goal
     for it (recording it as `pending_milestone`), or None after ending the loop.
@@ -381,6 +412,9 @@ class LoopSteps(Protocol):
     def roadmap(self, state: LoopState) -> str:
         """The text of `state.roadmap`, read now (the human may have edited it)."""
 
+    def research(self, state: LoopState, title: str, body: str) -> tuple[str, float]:
+        """Research a milestone on the web; return (the report's path, its cost)."""
+
 
 def drive(state: LoopState, steps: LoopSteps, save: Callable[[LoopState], None],
           log: Callable[[str], None] = print) -> LoopState:
@@ -403,6 +437,12 @@ def drive(state: LoopState, steps: LoopSteps, save: Callable[[LoopState], None],
             after_revise(state, path, cost)
         elif state.phase == GROW:
             text = steps.roadmap(state) if state.roadmap else None
+            research = next_research(state, text)
+            if research is not None:
+                path, cost = steps.research(state, *research)
+                after_research(state, research[0], path, cost)
+                save(state)
+                continue
             goal = next_milestone(state, text)
             if goal is not None:
                 path, cost = steps.revise(state, goal, fresh=True)

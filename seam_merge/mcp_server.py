@@ -97,6 +97,10 @@ class Config:
     def decisions(self) -> Path:
         return self.state_dir / "decisions"
 
+    @property
+    def research(self) -> Path:
+        return self.state_dir / "research"
+
 
 @dataclass
 class Tool:
@@ -350,6 +354,15 @@ def draft_plan(cfg: Config, args: dict) -> str:
     if decided is not None:
         load_decisions(decided)  # a ClarifyError (a SeamError) now, not in the job
         argv += ["--decisions", str(decided)]
+    names = args.get("research", [])
+    if not isinstance(names, list):
+        raise ToolError("research must be a list of saved research names")
+    for n in names:
+        # By name, never a path: the client stays inside the research dir.
+        path = cfg.research / f"{_name({'name': n})}.md"
+        if not path.exists():
+            raise ToolError(f"no research {n!r}; run `research` first")
+        argv += ["--research", str(path)]
     if "base" in args:
         # A saved plan by name, never a path: the client stays inside the plans dir.
         base = _plan_path(cfg, _name(args, "base"))
@@ -511,6 +524,41 @@ def clarify(cfg: Config, args: dict) -> str:
     return (f"started job {job}: clarifying (cap ${budget:.2f}). When done, read the "
             f"questions with show_decisions name={name!r}, answer them with "
             f"answer_decisions, then draft_plan with decisions={name!r}.")
+
+
+def research(cfg: Config, args: dict) -> str:
+    """Start `seam research` in the background; the report is saved under `name`. The
+    researcher has web tools only and never sees the repository (doc §16)."""
+    name, budget = _name(args), _budget(cfg, args)
+    question = args.get("question")
+    if not isinstance(question, str) or not question.strip():
+        raise ToolError("question is required: what to find out, in prose")
+    context = args.get("context", "")
+    if not isinstance(context, str):
+        raise ToolError("context must be text")
+    out = cfg.research / f"{name}.md"
+    if out.exists():
+        raise ToolError(f"research {name!r} exists; pick another name")
+    cfg.research.mkdir(parents=True, exist_ok=True)
+    argv = ["research", "--state-dir", str(cfg.state_dir), "--question", question,
+            "--out", str(out), "--budget-usd", str(budget), *cfg.sandbox_args()]
+    if context.strip():
+        argv += ["--context", context]
+    job = _start_job(cfg, "research", argv, f"research {name}")
+    return (f"started job {job}: web research (cap ${budget:.2f}). When done, read it "
+            f"with show_research name={name!r}, then draft_plan with research=[{name!r}].")
+
+
+def show_research(cfg: Config, args: dict) -> str:
+    """A saved research report; without `name`, the names saved."""
+    if "name" not in args:
+        have = sorted(p.stem for p in cfg.research.glob("*.md")) if cfg.research.exists() \
+            else []
+        return "research: " + (", ".join(have) or "none (research makes them)")
+    path = cfg.research / f"{_name(args)}.md"
+    if not path.exists():
+        raise ToolError(f"no research {path.stem!r}")
+    return path.read_text()
 
 
 def show_decisions(cfg: Config, args: dict) -> str:
@@ -779,8 +827,22 @@ TOOLS = [
                          "name": {"type": "string", "description": "plan name"},
                          "base": {"type": "string",
                                   "description": "a saved plan to revise (optional)"},
+                         "research": {"type": "array", "items": {"type": "string"},
+                                      "description": "saved research reports to plan with"},
                          **STACK, **BUDGET, **TARGET},
           "required": ["name", "budget_usd"]}, draft_plan),
+    Tool("research", "Research a question on the web before planning (background job; "
+         "spends up to budget_usd). The researcher has web search and fetch only and "
+         "never sees the repository. The report (findings, options, versions, licenses, "
+         "sources; unverified) is saved under `name`; give it to draft_plan as research.",
+         {"properties": {"question": {"type": "string"},
+                         "context": {"type": "string",
+                                     "description": "what the product is (no code is shared)"},
+                         "name": {"type": "string", "description": "report name"},
+                         **BUDGET},
+          "required": ["question", "name", "budget_usd"]}, research),
+    Tool("show_research", "Read a saved research report; without `name`, list them.",
+         {"properties": {"name": {"type": "string"}}}, show_research, read_only=True),
     Tool("evaluate", "Judge a saved plan on the merged target (background job; runs "
          "tests in the sandbox, no model calls): each merged task's acceptance test, and "
          "the gaps: broken, not done, unchecked, untested, workers' proposals; whether "

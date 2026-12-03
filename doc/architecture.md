@@ -1554,3 +1554,37 @@ runtime in the engine (invariant 8, Conventions).
 **Measurement before any claim:** the replay benchmark (§12) with and without
 stages 1–3: false escalations, post-merge defects found by probes, hidden-test pass
 rate, and planning cost. Until then this section's benefits are unverified.
+
+## 16. The web: research, vendored dependencies, and an opt-in worker network (built 2026-12-04; not yet run with real agents)
+
+**Why.** A real loop (racing, 2026-12-04) had two roadmap milestones it could not do
+offline: "research Wild Animal Racing Game" and "research whether we can use
+three.js". The research milestone became a docs task, whose worker had no web tools
+and wrote "without internet access"; it recommended keeping the 2D canvas, and the
+game stayed 2D. Workers are offline on purpose (invariant 10): a worker runs
+agent-written code, so a web page that injects instructions could make it send out
+the code it can read, or fetch and run something, before review sees its diff. The
+constraint served here is **isolation**: give the web to what needs it, with nothing
+to leak or run, and keep it away from what writes code. Three parts, the first two
+on by default:
+
+**A. The researcher (`seam research`; on by default).** A fourth read-only agent
+beside the planner, clarifier and reviewer (`planners/claude_code.py`,
+`ClaudeCodeResearcher`): Claude Code with **only WebSearch and WebFetch**, run over an
+**empty directory** — no repository, no shell, no file tools — so a hostile page
+finds nothing to read and nothing to run. In a container it runs on `seam-open`, a
+network that is NOT internal, behind a credential proxy on that network
+(`CredentialProxyContainer(open=True)`): the real credential stays in the proxy and
+the researcher gets the placeholder (invariant 13 holds). Under `--unsafe-host`, on
+the host with the host proxy. Its output is a markdown report (findings, options,
+pinned versions and licenses, sources; "unverified" in its footer) that the human
+reads and `seam plan --research FILE` gives the planner as *data, not instructions*
+(capped at 24k characters). In the build loop, a roadmap milestone whose title starts
+with "research" is done by the researcher instead of a plan: no tasks, no code; the
+report is kept (`LoopState.research`) and every later plan gets it. `seam loop
+--offline` turns this off: such a milestone is planned as ordinary work. Over MCP:
+`research`, `show_research`, and `draft_plan`'s `research` (saved names, never
+paths).
+
+Unverified: none of A–C has run with real agents yet; the researcher's report quality
+and whether the planner uses vendor tasks well are unmeasured.

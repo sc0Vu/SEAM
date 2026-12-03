@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The web, kept away from code-writing agents (doc §16).**
+  - `seam research --question … --out r.md`: a researcher with only web search and
+    fetch, over an empty directory (no repository, no shell), behind the credential
+    proxy on an open network. `seam plan --research r.md` gives the report to the
+    planner as data. In the loop, a `## research …` roadmap milestone runs it; every
+    later plan gets the report. MCP: `research`, `show_research`, `draft_plan`
+    `research`.
+  - `seam loop --offline` turns research off.
 - **A stopped loop says what failed, and can tell you.** A "no progress" stop now
   names its gaps (test, kind, first line of the error); for an earlier round's test
   it says the test may be obsolete and how to drop it. `seam loop --status` lists the

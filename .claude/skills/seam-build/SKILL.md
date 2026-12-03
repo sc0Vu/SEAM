@@ -36,6 +36,11 @@ seam plan --repo <clone> --decisions d.json --out plan.json
 Show the user the plan (tasks, file scopes, acceptance tests) before running.
 An indivisible feature is one task, not a team.
 
+Research first when the goal needs facts from the web (another product, a library
+to choose): `seam research --question "<what to find out>" --context "<the
+product>" --out r.md`, show the user the report, then plan with `--research r.md`.
+The researcher sees no code.
+
 ## 2. Write a roadmap when the product is bigger than one plan
 
 The loop stops when the plan is complete. To keep building, write a roadmap:
@@ -51,6 +56,9 @@ One oval track with laps and a finish line.
 ## Animals
 Three animal racers with different speed and handling.
 ```
+
+A milestone whose title starts with "research" (e.g. `## research 3D engines`) is
+done by the web researcher, not by workers; its report goes to every later plan.
 
 Write a roadmap this way:
 - Make each milestone small enough for one round: a few tasks, testable.

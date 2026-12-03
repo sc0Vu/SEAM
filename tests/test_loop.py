@@ -715,3 +715,70 @@ def test_a_failed_step_is_announced_too(tmp_path, fake_steps, monkeypatch):
     assert cli.main(["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s"),
                      "--plan", EXAMPLES_PLAN, "--notify", str(script)]) == 1
     assert heard.read_text() == "failed|SEAM loop failed: amending the goal failed\n"
+
+
+# -- research milestones (doc §16) ----------------------------------------------------
+
+ROAD = "A racer.\n\n## research 3D engines\nWhich library?\n\n## track\nA 3D track.\n"
+
+
+def test_a_research_milestone_runs_the_researcher_then_plans_the_next_with_its_report():
+    s = state(phase=L.GROW, roadmap="road.md")
+    calls = []
+
+    class S(Steps):
+        def roadmap(self, st):
+            return ROAD
+
+        def research(self, st, title, body):
+            calls.append(("research", title, body))
+            return "r.md", 0.25
+
+        def revise(self, st, goal, fresh=False):
+            calls.append(("revise", goal))
+            return "next.json", 0.5
+
+    L.drive(s, S([]), save=lambda st: None, log=lambda m: None)
+    assert calls[0] == ("research", "research 3D engines", "Which library?")
+    assert calls[1][0] == "revise"
+    assert "NEXT MILESTONE (from the human's roadmap): track" in calls[1][1]
+    assert s.research == [{"title": "research 3D engines", "path": "r.md"}]
+    assert s.milestones_done == ["research 3D engines"] and s.planning_usd == 0.75
+    assert s.phase == L.APPROVE  # the track plan waits for the human, as any milestone
+
+
+def test_offline_plans_a_research_milestone_as_ordinary_work():
+    s = state(phase=L.GROW, roadmap="road.md", web=False)
+    assert L.next_research(s, ROAD) is None
+    assert "research 3D engines" in L.next_milestone(s, ROAD)
+    on = state(phase=L.GROW, roadmap="road.md")
+    on.milestones_done = ["research 3D engines"]
+    assert L.next_research(on, ROAD) is None  # the next one is not research
+
+
+def test_the_loop_passes_research_reports_to_every_later_plan(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_main(argv):
+        calls.append(argv)
+        if argv[0] == "plan":
+            open(argv[argv.index("--out") + 1], "w").write(json.dumps({"goal": "g", "tasks": []}))
+        if argv[0] == "research":
+            open(argv[argv.index("--out") + 1], "w").write(
+                "# r\n<!-- seam-research cost_usd=0.3100 -->\n")
+        return 0
+
+    monkeypatch.setattr(cli, "main", fake_main)
+    steps = cli.CliSteps(tmp_path, tmp_path / "s")
+    monkeypatch.setattr(steps, "taken_goals", lambda: set())
+    s = L.LoopState(plan="p.json", goal="race", budget_usd=5, vision="an animal racer",
+                    settings={"name": "race", "plan_budget": 0.5, "target": "main",
+                              "suite_cmd": "pytest", "image": "img"})
+    path, cost = steps.research(s, "research engines", "which one?")
+    assert cost == 0.31 and path.endswith("race-research-engines.md")
+    r = calls[-1]
+    assert r[r.index("--question") + 1] == "research engines\nwhich one?"
+    assert r[r.index("--context") + 1] == "an animal racer"
+    s.research.append({"title": "research engines", "path": path})
+    steps.revise(s, "next")
+    assert calls[-1][calls[-1].index("--research") + 1] == path

@@ -136,7 +136,7 @@ const TOKEN = new URLSearchParams(location.hash.slice(1)).get("token") || "";
 // rules runs from a URL.
 const LINK_KEYS = ["task", "name", "job", "plan"];  // never `action`: a link must not act
 const READ_ONLY = new Set(["status", "list_jobs", "job", "inspect", "show_plan", "show_decisions",
-                           "list_plans", "loop", "environment", "worker_log"]);
+                           "list_plans", "loop", "environment", "worker_log", "show_research"]);
 let routing = false;
 function setLink(view, args = {}) {
   if (routing) return;
@@ -162,7 +162,8 @@ function openLink() {
 }
 window.addEventListener("popstate", openLink);
 const GROUPS = [
-  ["1 · Plan", ["clarify", "show_decisions", "answer_decisions", "draft_plan", "list_plans",
+  ["1 · Plan", ["clarify", "show_decisions", "answer_decisions", "research", "show_research",
+                "draft_plan", "list_plans",
                 "show_plan", "save_plan"]],
   ["2 · Build", ["loop_start", "loop", "run", "evaluate", "amend"]],
   ["3 · Watch", ["status", "list_jobs", "job", "inspect", "worker_log", "environment"]],
@@ -171,6 +172,7 @@ const GROUPS = [
 // Plain words for each tool; the tool's own name stays visible under it.
 const LABELS = {
   clarify: "Describe your idea", show_decisions: "Open questions", answer_decisions: "Answer questions",
+  research: "Research on the web", show_research: "Research reports",
   draft_plan: "Draft a plan", list_plans: "Saved plans", show_plan: "Open a plan", save_plan: "Save a plan",
   loop_start: "Start building", loop: "Build loop: status & next", run: "Run a plan once",
   evaluate: "Check finished work", amend: "Change direction",
@@ -178,7 +180,7 @@ const LABELS = {
   environment: "Setup check", worker_log: "A worker's transcript",
   resolve: "Accept as is", rework: "Send back with notes", rereview: "Review again", cancel: "Cancel a task",
 };
-const SPENDS = new Set(["draft_plan", "run", "clarify", "loop_start"]);
+const SPENDS = new Set(["draft_plan", "run", "clarify", "loop_start", "research"]);
 const RULINGS = new Set(["resolve", "rework", "rereview", "cancel", "amend"]);
 const JOB_DECISIONS = {};  // clarify job id -> the decisions name it writes
 let TOOLS = {}, current = null, timer = null;

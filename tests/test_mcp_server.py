@@ -87,7 +87,7 @@ def test_tools_are_listed_with_schemas_and_hints(cfg):
                        "cancel", "amend",
                        "draft_plan", "list_plans", "list_jobs", "clarify",
                        "show_decisions", "answer_decisions", "evaluate", "loop_start", "loop",
-                       "save_plan", "show_plan", "run", "job"}
+                       "save_plan", "show_plan", "run", "job", "research", "show_research"}
     assert by["status"]["annotations"]["readOnlyHint"] is True
     assert by["list_plans"]["annotations"]["readOnlyHint"] is True
     assert by["cancel"]["annotations"]["destructiveHint"] is True
@@ -593,3 +593,23 @@ def test_loop_continue_can_drop_an_earlier_rounds_test(cfg, fake_jobs):
     assert argv[argv.index("--why") + 1] == "bad"
     assert call(cfg, "loop", action="approve", drop_test="server@g9")[1]  # continue only
     assert call(cfg, "loop", action="continue", drop_test="--stop")[1]  # key@goal only
+
+
+def test_research_is_saved_by_name_and_plans_take_it_by_name_only(cfg, fake_jobs):
+    text, failed = call(cfg, "research", question="Which 3D library?", name="engines",
+                        budget_usd=0.5)
+    assert not failed, text
+    argv = fake_jobs[-1]
+    assert argv[1] == "research" and argv[argv.index("--out") + 1].endswith("research/engines.md")
+    assert "--repo" not in argv  # the researcher never gets the repository
+    assert call(cfg, "draft_plan", goal="g", name="p", budget_usd=1,
+                research=["engines"])[1]  # not written yet
+    (cfg.state_dir / "research").mkdir(exist_ok=True)
+    (cfg.state_dir / "research" / "engines.md").write_text("# r")
+    assert call(cfg, "show_research", name="engines")[0] == "# r"
+    assert "engines" in call(cfg, "show_research")[0]
+    text, failed = call(cfg, "draft_plan", goal="g", name="p", budget_usd=1, research=["engines"])
+    assert not failed, text
+    assert fake_jobs[-1][fake_jobs[-1].index("--research") + 1].endswith("research/engines.md")
+    assert call(cfg, "draft_plan", goal="g", name="p2", budget_usd=1,
+                research=["../plans/x"])[1]  # never a path

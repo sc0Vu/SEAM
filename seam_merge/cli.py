@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -47,7 +48,9 @@ from seam_merge.engine.usage import format_usage, totals_by_role
 from seam_merge.planners.claude_code import (
     ClaudeCodeClarifier,
     ClaudeCodePlanner,
+    ClaudeCodeResearcher,
     plan_to_json,
+    research_cost,
 )
 from seam_merge.reviewer.claude_code import ClaudeCodeReviewer
 from seam_merge.reviewer.gate import DEFAULT_PROBE_CMD, ReviewGate
@@ -276,6 +279,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
         raise PreflightError(f"{out} exists; pick another --out (or revise it in place "
                              "with --base and --out both set to it)")
     goal, decided, stack = plan_goal(args)
+    research = research_text(args.research)
     base, goal_text, trimmed = None, goal, None
     if args.base:
         full, goal_text = base_plan(Path(args.base), goal, fresh=args.fresh_goal)
@@ -295,8 +299,9 @@ def cmd_plan(args: argparse.Namespace) -> None:
             planner = ClaudeCodePlanner(box, model=args.model, max_budget_usd=args.budget_usd,
                                         suite_cmd=args.suite_cmd)
             print(f"planning on {args.repo}@{args.target} (cap ${args.budget_usd:.2f})")
-            draft = (planner.plan(goal_text, Path(d), base=base, merged=merged) if base
-                     else planner.plan(goal_text, Path(d)))
+            draft = (planner.plan(goal_text, Path(d), base=base, merged=merged,
+                                  research=research) if base
+                     else planner.plan(goal_text, Path(d), research=research))
         # The plan's claims about today's code, checked on that same untouched code
         # in the sandbox with no network (doc §12).
         claims = check_claims(draft.plan.tasks, Path(d), sandbox_for(args))
@@ -520,13 +525,32 @@ class CliSteps:
         out = self.state_dir / "plans" / f"{self._next_goal(state)}.json"
         out.parent.mkdir(parents=True, exist_ok=True)
         budget = min(s["plan_budget"], state.run_budget())
+        research = [a for r in state.research if Path(r["path"]).exists()
+                    for a in ("--research", r["path"])]
         self._main(["plan", "--repo", str(self.repo), "--state-dir", str(self.state_dir),
                     "--base", state.plan, "--base-goal", state.goal, "--goal", revision_goal,
                     "--out", str(out), "--budget-usd", f"{budget:.4f}", "--target", s["target"],
                     "--suite-cmd", s["suite_cmd"], *self._sandbox(s), *self._model(s),
-                    *(["--fresh-goal"] if fresh else [])],
+                    *(["--fresh-goal"] if fresh else []), *research],
                    "revising the plan")
         return str(out), float(json.loads(out.read_text()).get("cost_usd") or 0.0)
+
+    def research(self, state: loop_.LoopState, title: str, body: str) -> tuple[str, float]:
+        """`seam research` for a roadmap milestone, its report kept in the state dir."""
+        s = state.settings
+        slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", title).strip("-.")[:40] or "research"
+        out = self.state_dir / "research" / f"{s['name']}-{slug}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        n = 2
+        while out.exists():
+            out = out.with_name(f"{s['name']}-{slug}-{n}.md")
+            n += 1
+        budget = min(s["plan_budget"], state.run_budget())
+        self._main(["research", "--state-dir", str(self.state_dir),
+                    "--question", f"{title}\n{body}".strip(), "--context", state.vision or "",
+                    "--out", str(out), "--budget-usd", f"{budget:.4f}",
+                    *self._sandbox(s), *self._model(s)], "the research")
+        return str(out), research_cost(out.read_text())
 
     def roadmap(self, state: loop_.LoopState) -> str:
         try:
@@ -605,6 +629,10 @@ def _loop_status(state: loop_.LoopState) -> None:
               f"{state.milestones_done or 'none'}"
               + (f"; roadmap {state.roadmap}" if state.roadmap else "")
               + (f"; lead-chosen {state.grown}/{state.grow}" if state.grow else ""))
+    for r in state.research:
+        print(f"  research [{r['title']}]: {r['path']}")
+    if not state.web:
+        print("  offline: no web research, no downloads")
     for d in state.dropped:
         print(f"  dropped test {d['test']} (round {d['round']})"
               + (f": {d['why']}" if d.get("why") else ""))
@@ -678,7 +706,7 @@ def cmd_loop(args: argparse.Namespace) -> None:
                           "runtime": args.runtime, "unsafe_host": args.unsafe_host,
                           "model": args.model, "reviewer_model": args.reviewer_model,
                           "plan_budget": args.plan_budget_usd},
-                vision=plan.spec or plan.goal)
+                vision=plan.spec or plan.goal, web=not args.offline)
             if args.auto:
                 print(AUTO_WARNING, file=sys.stderr)
             _loop_growth(state, args)
@@ -781,6 +809,59 @@ def cmd_clarify(args: argparse.Namespace) -> None:
     print("answer each decision's \"answer\" in it (an option or your own words; left "
           "null, the recommended default applies), then:\n"
           f"  seam plan --repo {args.repo} --decisions {out} --out plan.json")
+
+
+def cmd_research(args: argparse.Namespace) -> None:
+    """Research a question on the web for a later plan (doc §16). The researcher has
+    WebSearch and WebFetch only, over an empty directory: no repository, no shell, no
+    files, so a hostile page has nothing to read or run. In a container it is on the
+    open network behind the credential proxy (invariant 13 holds); under
+    --unsafe-host, on the host. The report is data for `seam plan --research`."""
+    out = Path(args.out)
+    if out.exists():
+        raise PreflightError(f"{out} exists; pick another --out")
+    credential = select_credential()
+    if args.unsafe_host:
+        print(UNSAFE_HOST_WARNING, file=sys.stderr, flush=True)
+        if shutil.which("claude") is None:
+            raise PreflightError("--unsafe-host runs the `claude` CLI on the host: "
+                                 "install it and put it on PATH")
+    else:
+        preflight_sandbox(args, sandbox_for(args))
+    print("web research: the researcher has WebSearch and WebFetch only, over an empty "
+          "directory (no repository, no shell); pages are data", file=sys.stderr)
+    scratch = args.state_dir / "tmp"
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="seam-research-", dir=scratch) as d:
+        if args.unsafe_host:
+            proxy_cm = HostCredentialProxy(credential, token_cap=args.token_cap)
+        else:
+            proxy_cm = CredentialProxyContainer(credential, args.image, token_cap=args.token_cap,
+                                                eng=engine(args.runtime), open=True)
+        with proxy_cm as proxy:
+            check_proxy(args, proxy, scratch)
+            box = sandbox_for(args, proxy.worker_env(), network=proxy.network)
+            researcher = ClaudeCodeResearcher(box, model=args.model,
+                                              max_budget_usd=args.budget_usd)
+            print(f"researching (cap ${args.budget_usd:.2f}): {args.question.strip()[:200]}")
+            report = researcher.research(args.question, Path(d), args.context or "")
+    _report_proxy(proxy)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(report.to_markdown(time.strftime("%Y-%m-%d")))
+    usage = format_usage(report.usage) if report.usage else "n/a"
+    print(f"\nwrote {out}  ({len(report.sources)} source(s); ${report.cost_usd:.2f}; {usage})")
+    print(f"read it, then plan with it: seam plan ... --research {out}")
+
+
+def research_text(paths: list[str] | None) -> str:
+    """The reports given with --research, joined, for the planner."""
+    parts = []
+    for p in paths or []:
+        try:
+            parts.append(Path(p).read_text())
+        except OSError as e:
+            raise PreflightError(f"cannot read research {p}: {e}") from None
+    return "\n\n".join(parts)
 
 
 def write_plan(out: Path, text: str, in_place: bool = False) -> Path | None:
@@ -1213,7 +1294,24 @@ def parser() -> argparse.ArgumentParser:
                     help="the FULL suite `run` will use, so test_cmds can match it")
     pl.add_argument("--token-cap", type=int, default=500_000,
                     help="metered tokens the credential proxy forwards (doc §10)")
+    pl.add_argument("--research", action="append", metavar="FILE",
+                    help="a report from `seam research`, given to the planner as data "
+                         "(repeatable)")
     pl.set_defaults(func=cmd_plan)
+
+    rs = sub.add_parser("research", help="research a question on the web, for a plan")
+    common(rs)
+    rs.add_argument("--question", required=True, help="what to find out, in prose")
+    rs.add_argument("--context", help="what the product is (no code is shared)")
+    rs.add_argument("--out", required=True, help="where to write the report (markdown)")
+    rs.add_argument("--image", default=DEFAULT_IMAGE)
+    runtime(rs)
+    unsafe_host(rs)
+    rs.add_argument("--model")
+    rs.add_argument("--budget-usd", type=float, default=0.5, help="ceiling for the research")
+    rs.add_argument("--token-cap", type=int, default=500_000,
+                    help="metered tokens the credential proxy forwards (doc §10)")
+    rs.set_defaults(func=cmd_research)
 
     g = sub.add_parser("add-goal", help="load a plan's tasks into the store")
     common(g)
@@ -1295,6 +1393,9 @@ def parser() -> argparse.ArgumentParser:
     lp.add_argument("--max-rounds", type=int, default=5,
                     help="most fix revisions per milestone")
     lp.add_argument("--plan-budget-usd", type=float, default=0.5, help="ceiling per revision")
+    lp.add_argument("--offline", action="store_true",
+                    help="no web: a `## research ...` milestone is planned as ordinary "
+                         "work (set at start)")
     lp.add_argument("--auto", action="store_true",
                     help="UNMEASURED: put revised plans in without asking (escalations "
                          "still pause)")
