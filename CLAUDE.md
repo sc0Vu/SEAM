@@ -59,7 +59,8 @@ Postgres, a UI.
     exception is the explicit, per-launch `--unsafe-host` opt-in (doc §14), for
     machines with no container engine: it must stay opt-in, warn every time, and never
     be selectable by an MCP client or the default. Code-writing agents have no
-    internet. The web researcher has the web but no repository, shell or files; vendored files are
+    internet; `--worker-network` (doc §16) is held to the same rule. The web
+    researcher has the web but no repository, shell or files; vendored files are
     downloaded by SEAM, pinned by sha256 in the plan, never by an agent.
 11. **Bounded retries.** A task that fails review a fixed number of times (default 3)
     goes to `needs_human` — it never loops `changes_requested` forever. A merge

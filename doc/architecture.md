@@ -1613,5 +1613,13 @@ any task (invariant 5). The manifest is one shared file, so two vendor tasks nev
 run at once (disjointness, invariant 2). `--offline` (plan or loop): the planner is
 told to plan no vendor task, and any vendor task is left unpinned (it fails if run).
 
+**C. `--worker-network` (opt-in, UNSAFE).** `seam run`/`seam loop --worker-network`
+(and `seam-mcp`/`seam-ui --worker-network`, at launch only, never a client's
+argument, like `--unsafe-host`) puts the workers on `seam-open` and gives them
+WebSearch and WebFetch. A warning is printed at every launch. Credentials still stay
+in the proxy; what is lost is the network isolation of code-writing agents, which is
+why A and B are the default and C is for code you would publish anyway. Under
+`--unsafe-host` workers already have open egress (§14); the flag adds the web tools.
+
 Unverified: none of A–C has run with real agents yet; the researcher's report quality
 and whether the planner uses vendor tasks well are unmeasured.

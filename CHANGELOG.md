@@ -14,7 +14,9 @@
     you to approve; SEAM writes it and `seam.deps.json` (no model), and the review
     gate rejects any other change to a pinned file. `seam deps verify` re-checks a
     checkout.
-  - `--offline` turns off research and downloads.
+  - `--worker-network` (run, loop, seam-mcp, seam-ui; UNSAFE, opt-in, warned): workers
+    reach the internet and get web tools. `--offline` turns off research and
+    downloads.
 - **A stopped loop says what failed, and can tell you.** A "no progress" stop now
   names its gaps (test, kind, first line of the error); for an earlier round's test
   it says the test may be obsolete and how to drop it. `seam loop --status` lists the

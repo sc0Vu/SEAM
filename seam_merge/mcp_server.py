@@ -78,12 +78,18 @@ class Config:
     runtime: str | None = None  # container engine for plan/run jobs (None: seam's default)
     unsafe_host: bool = False  # plan/run jobs run on the host, no container (UNSAFE)
     allow_loop_auto: bool = False  # a client may start `seam loop --auto` (unmeasured)
+    worker_network: bool = False  # run/loop workers get the internet (doc §16; UNSAFE)
 
     def sandbox_args(self) -> list[str]:
         """The sandbox flags every plan/run job gets: fixed here, never by a client."""
         if self.unsafe_host:
             return ["--unsafe-host"]
         return ["--runtime", self.runtime] if self.runtime else []
+
+    def worker_args(self) -> list[str]:
+        """Flags for jobs whose workers write code (run, loop start): fixed at launch,
+        never by a client."""
+        return ["--worker-network"] if self.worker_network else []
 
     @property
     def plans(self) -> Path:
@@ -458,7 +464,7 @@ def loop_start(cfg: Config, args: dict) -> str:
         raise ToolError("max_rounds must be 1-10")
     argv = ["loop", "--state-dir", str(cfg.state_dir), "--repo", str(repo), "--plan", str(path),
             "--budget-usd", str(budget), "--max-rounds", str(rounds), "--target", _target(args),
-            *cfg.sandbox_args(), *_loop_growth_args(cfg, args)]
+            *cfg.sandbox_args(), *cfg.worker_args(), *_loop_growth_args(cfg, args)]
     if args.get("auto") is True:
         if not cfg.allow_loop_auto:
             raise ToolError("auto is off on this server: the loop waits for your approval "
@@ -654,7 +660,8 @@ def run(cfg: Config, args: dict) -> str:
     if writer:
         raise ToolError(f"the state dir is busy ({writer}); poll `status` until it is free")
     argv = ["run", "--state-dir", str(cfg.state_dir), "--repo", str(repo),
-            "--budget-usd", str(budget), "--target", _target(args), *cfg.sandbox_args()]
+            "--budget-usd", str(budget), "--target", _target(args), *cfg.sandbox_args(),
+            *cfg.worker_args()]
     if "plan" in args:
         argv += ["--plan", str(_plan_path(cfg, _name(args, "plan")))]
         if not Path(argv[-1]).exists():
@@ -1002,13 +1009,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--allow-loop-auto", action="store_true",
                    help="let a client start `seam loop --auto` (no approval between "
                         "rounds; unmeasured)")
+    p.add_argument("--worker-network", action="store_true",
+                   help="UNSAFE: run/loop workers can reach the internet and use web "
+                        "search and fetch (doc §16)")
     a = p.parse_args(argv)
     cfg = Config(a.state_dir, tuple(a.repo), a.max_budget_usd, a.runtime, a.unsafe_host,
-                 a.allow_loop_auto)
+                 a.allow_loop_auto, a.worker_network)
     print(f"seam-mcp: state dir {cfg.state_dir}, repos {[str(r) for r in cfg.repos]}, "
           f"cap ${cfg.max_budget_usd:.2f}", file=sys.stderr)
     if cfg.unsafe_host:
         print(cli.UNSAFE_HOST_WARNING, file=sys.stderr)
+    if cfg.worker_network:
+        print(cli.WORKER_NETWORK_WARNING, file=sys.stderr)
     serve(cfg)
     return 0
 

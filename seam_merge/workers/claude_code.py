@@ -38,6 +38,7 @@ def read_proposals(worktree: Path) -> tuple[str, ...]:
 # out: the credential proxy would refuse their traffic anyway, and every tool's
 # definition is resent on every request.
 WORKER_TOOLS = ("Bash", "Edit", "Glob", "Grep", "Read", "Write")
+WEB_TOOLS = ("WebSearch", "WebFetch")  # only with --worker-network (doc §16)
 
 _PROMPT = """\
 You are a SEAM worker. Implement exactly ONE task in this repository (the current
@@ -175,10 +176,13 @@ class ClaudeCodeWorker:
         timeout: float = 1800,
         claude: str = "claude",
         log_dir: Path | None = None,
+        web: bool = False,
     ) -> None:
         """`log_dir`: write each run's transcript there as it happens
         (`task-<id>-<time>-<worker>.jsonl`, Claude Code's stream-json events;
-        `workers.transcript` renders them)."""
+        `workers.transcript` renders them). `web`: also give it WebSearch and
+        WebFetch; only for a sandbox the human opened to the internet."""
+        self.web = web
         self.id = id
         self.type = type
         self.sandbox = sandbox
@@ -207,7 +211,7 @@ class ClaudeCodeWorker:
             *(["--output-format", "stream-json", "--verbose"] if self.log_dir
               else ["--output-format", "json"]),
             "--dangerously-skip-permissions",  # safe only because we are in the sandbox
-            "--tools", ",".join(WORKER_TOOLS),
+            "--tools", ",".join(WORKER_TOOLS + (WEB_TOOLS if self.web else ())),
             "--disable-slash-commands",
             "--strict-mcp-config",
             "--no-session-persistence",

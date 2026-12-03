@@ -786,3 +786,26 @@ def test_the_loop_passes_research_reports_to_every_later_plan(tmp_path, monkeypa
     s.web = False
     steps.revise(s, "next")
     assert "--offline" in calls[-1]
+
+
+def test_worker_network_is_set_at_loop_start(tmp_path, fake_steps, capsys):
+    base = ["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s")]
+    fake_steps.evals = [ev(2)]
+    assert cli.main([*base, "--plan", EXAMPLES_PLAN]) == 0  # started without it
+    assert cli.main([*base, "--worker-network"]) == 1
+    assert "set when a loop starts" in capsys.readouterr().err
+
+
+def test_a_loop_with_worker_network_passes_it_to_every_run(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "main", lambda argv: calls.append(argv) or 0)
+    steps = cli.CliSteps(tmp_path, tmp_path / "s")
+    monkeypatch.setattr(steps, "_goal_tasks", lambda goal: [])
+    s = L.LoopState(plan=EXAMPLES_PLAN, goal="g", budget_usd=5, settings={
+        "name": "g", "workers": 1, "target": "main", "suite_cmd": "pytest", "image": "img",
+        "worker_network": True})
+    steps.run(s)
+    assert "--worker-network" in calls[-1]
+    s.settings["worker_network"] = False
+    steps.run(s)
+    assert "--worker-network" not in calls[-1]

@@ -243,3 +243,13 @@ def test_a_rate_limited_worker_run_raises_rate_limited_not_worker_failed(worktre
     with pytest.raises(RateLimited) as e:
         ClaudeCodeWorker("w1", "backend", sb).run(task(), worktree)
     assert not isinstance(e.value, WorkerFailed) and "429" in str(e.value)
+
+
+def test_web_tools_only_when_the_human_opened_the_network():
+    """--worker-network (doc §16): off by default, so a worker cannot search or fetch."""
+    off = shlex.split(ClaudeCodeWorker("w1", "backend", FakeClaudeSandbox()).command(task()))
+    assert "Web" not in off[off.index("--tools") + 1]
+    on = shlex.split(ClaudeCodeWorker("w1", "backend", FakeClaudeSandbox(),
+                                      web=True).command(task()))
+    assert set(on[on.index("--tools") + 1].split(",")) == {
+        "Bash", "Edit", "Glob", "Grep", "Read", "Write", "WebSearch", "WebFetch"}

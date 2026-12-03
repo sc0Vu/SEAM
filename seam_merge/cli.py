@@ -188,11 +188,20 @@ def sandbox_for(args: argparse.Namespace, env_values: dict[str, str] | None = No
 def proxy_for(args: argparse.Namespace,
               credential: str) -> CredentialProxyContainer | HostCredentialProxy:
     """The credential proxy (doc §10): a container, or a 127.0.0.1 host process in
-    `--unsafe-host` mode. Either way it is the only process given the credential."""
+    `--unsafe-host` mode. Either way it is the only process given the credential.
+    With `--worker-network` its network is the open one (doc §16)."""
     if args.unsafe_host:
         return HostCredentialProxy(credential, token_cap=args.token_cap)
     return CredentialProxyContainer(credential, args.image, token_cap=args.token_cap,
-                                    eng=engine(args.runtime))
+                                    eng=engine(args.runtime),
+                                    open=getattr(args, "worker_network", False))
+
+
+WORKER_NETWORK_WARNING = (
+    "WARNING: --worker-network: workers can reach the internet and have web search and "
+    "fetch. A web page can inject instructions into a worker, which could then send "
+    "the code it can read out, or fetch and run something, before review sees its "
+    "diff. Credentials still stay in the proxy. Use it only on code you would publish.")
 
 
 HOST_PYTEST_FIX = (
@@ -507,7 +516,8 @@ class CliSteps:
         argv = ["run", "--repo", str(self.repo), "--state-dir", str(self.state_dir),
                 "--budget-usd", f"{state.run_budget():.4f}", "--workers", str(s["workers"]),
                 "--target", s["target"], "--suite-cmd", s["suite_cmd"],
-                *self._sandbox(s), *self._model(s, reviewer=True)]
+                *self._sandbox(s), *self._model(s, reviewer=True),
+                *(["--worker-network"] if s.get("worker_network") else [])]
         if not self._goal_tasks(state.goal):
             argv += ["--plan", state.plan, "--goal", state.goal]
         self._main(argv, "the run")
@@ -725,10 +735,13 @@ def cmd_loop(args: argparse.Namespace) -> None:
                           "suite_cmd": args.suite_cmd, "image": args.image,
                           "runtime": args.runtime, "unsafe_host": args.unsafe_host,
                           "model": args.model, "reviewer_model": args.reviewer_model,
-                          "plan_budget": args.plan_budget_usd},
+                          "plan_budget": args.plan_budget_usd,
+                          "worker_network": args.worker_network},
                 vision=plan.spec or plan.goal, web=not args.offline)
             if args.auto:
                 print(AUTO_WARNING, file=sys.stderr)
+            if args.worker_network:
+                print(WORKER_NETWORK_WARNING, file=sys.stderr)
             _loop_growth(state, args)
         else:
             state = loop_.LoopState.load(path)
@@ -739,6 +752,9 @@ def cmd_loop(args: argparse.Namespace) -> None:
                     "this loop was started " + ("with" if state.settings.get("unsafe_host")
                                                 else "without")
                     + " --unsafe-host: continue it the same way")
+            if args.worker_network and not state.settings.get("worker_network"):
+                raise loop_.LoopError("--worker-network is set when a loop starts, not "
+                                      "when it continues")
             if args.stop:
                 loop_.stop(state)
                 state.save(path)
@@ -1076,11 +1092,14 @@ def _run_team(args, store, repo, tests, scratch, proxy, merger) -> None:
     # Workers see only the proxy URL and a placeholder credential (doc §10).
     worker_box = sandbox_for(args, proxy.worker_env(), network=proxy.network,
                              readonly=(".git",))
+    web = getattr(args, "worker_network", False)
+    if web:
+        print(WORKER_NETWORK_WARNING, file=sys.stderr, flush=True)
     types = sorted({t.spec.type for t in store.list() if t.state not in TERMINAL})
     workers = [
         ClaudeCodeWorker(f"{ty}-{i}", ty, worker_box, model=args.model,
                          max_budget_usd=args.run_budget_usd,
-                         log_dir=args.state_dir / "logs")
+                         log_dir=args.state_dir / "logs", web=web)
         for ty in types if ty != VENDOR_TYPE for i in range(1, args.workers + 1)
     ]
     if VENDOR_TYPE in types:  # SEAM writes pinned files itself: no model (doc §16)
@@ -1383,6 +1402,9 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--image", default=DEFAULT_IMAGE)
     runtime(r)
     unsafe_host(r)
+    r.add_argument("--worker-network", action="store_true",
+                   help="UNSAFE: workers can reach the internet and use web search and "
+                        "fetch (doc §16); warned every launch")
     r.add_argument("--model")
     r.add_argument("--reviewer-model")
     r.add_argument("--author", type=identity, metavar="'NAME <EMAIL>'",
@@ -1462,6 +1484,9 @@ def parser() -> argparse.ArgumentParser:
     lp.add_argument("--image", default=DEFAULT_IMAGE)
     runtime(lp)
     unsafe_host(lp)
+    lp.add_argument("--worker-network", action="store_true",
+                    help="UNSAFE: every run's workers can reach the internet (doc §16; "
+                         "set at start)")
     lp.add_argument("--model")
     lp.add_argument("--reviewer-model")
     lp.set_defaults(func=cmd_loop)

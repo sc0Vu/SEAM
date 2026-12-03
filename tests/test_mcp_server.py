@@ -613,3 +613,16 @@ def test_research_is_saved_by_name_and_plans_take_it_by_name_only(cfg, fake_jobs
     assert fake_jobs[-1][fake_jobs[-1].index("--research") + 1].endswith("research/engines.md")
     assert call(cfg, "draft_plan", goal="g", name="p2", budget_usd=1,
                 research=["../plans/x"])[1]  # never a path
+
+
+def test_worker_network_is_fixed_at_launch_and_reaches_only_runs_and_loops(cfg, fake_jobs):
+    """Like --unsafe-host: a client can never turn it on; only the launch can."""
+    text, failed = call(cfg, "run", budget_usd=1, worker_network=True)
+    assert "--worker-network" not in fake_jobs[-1]  # a client's argument is ignored
+    opened = M.Config(cfg.state_dir, cfg.repos, 3, worker_network=True)
+    assert not call(opened, "run", budget_usd=1)[1]
+    assert "--worker-network" in fake_jobs[-1]
+    assert not call(opened, "draft_plan", goal="g", name="p", budget_usd=1)[1]
+    assert "--worker-network" not in fake_jobs[-1]  # the planner never gets it
+    tools = M.handle(cfg, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+    assert not any("worker_network" in t["inputSchema"].get("properties", {}) for t in tools)

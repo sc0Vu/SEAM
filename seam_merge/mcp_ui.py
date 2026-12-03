@@ -354,6 +354,9 @@ def main(argv: list[str] | None = None) -> int:
                         "(passed to seam-mcp)")
     p.add_argument("--allow-loop-auto", action="store_true",
                    help="let the page start `seam loop --auto` (passed to seam-mcp)")
+    p.add_argument("--worker-network", action="store_true",
+                   help="UNSAFE: run/loop workers can reach the internet (passed to "
+                        "seam-mcp; doc §16)")
     p.add_argument("--port", type=int, default=0, help="default: any free port")
     p.add_argument("--no-browser", action="store_true", help="only print the URL")
     a = p.parse_args(argv)
@@ -367,6 +370,8 @@ def main(argv: list[str] | None = None) -> int:
         mcp_argv.append("--unsafe-host")
     if a.allow_loop_auto:
         mcp_argv.append("--allow-loop-auto")
+    if a.worker_network:
+        mcp_argv.append("--worker-network")
     serve(mcp_argv, a.port, not a.no_browser, Path(a.state_dir).resolve() / "jobs")
     return 0
 
