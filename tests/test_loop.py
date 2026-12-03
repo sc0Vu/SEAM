@@ -522,3 +522,74 @@ def test_a_goal_with_nothing_left_to_run_goes_to_evaluation(tmp_path, monkeypatc
     monkeypatch.setattr(steps, "_goal_tasks", lambda goal: [T(State.OPEN)])
     steps.run(s)
     assert calls and calls[-1][0] == "run"
+
+
+# -- a test that may itself be wrong --------------------------------------------------
+
+def broken(*names):
+    return {"complete": False, "passed": [], "target": "t", "revision_goal": "fix",
+            "gaps": [{"task": n, "kind": "broken", "detail": "TimeoutError"} for n in names]}
+
+
+def test_a_test_that_never_passed_after_a_fix_pauses_instead_of_stopping():
+    """The racing loop (2026-12-03): round 9's acceptance test registered a 2-letter
+    name, which the code rightly refuses, so it timed out in every round; the fix
+    task's own test passed, yet the loop stopped "no progress". The test may be what
+    is wrong, so the loop pauses for a human to say."""
+    s = state()
+    s.history.append({"round": 1, "goal": "g9", "passed": ["engine"], "complete": False,
+                      "blocking": 1})
+    L.after_evaluate(s, broken("server@g9"))
+    assert s.phase == L.PAUSED and "['server@g9'] never passed" in s.reason
+    assert "--drop-test" in s.reason and s.history[-1]["resume"] == L.EVALUATE
+    L.resume(s)
+    assert s.phase == L.EVALUATE  # re-checks, it does not re-plan
+
+
+def test_a_test_that_passed_before_is_a_regression_and_still_stops():
+    s = state()
+    s.history.append({"round": 1, "goal": "g9", "passed": ["server"], "complete": False,
+                      "blocking": 1})
+    L.after_evaluate(s, broken("server@g9"))
+    assert s.phase == L.STOPPED and s.reason.startswith("no progress")
+
+
+def test_not_done_work_beside_a_suspect_test_still_stops():
+    s = state()
+    s.history.append({"round": 1, "goal": "g", "passed": [], "complete": False, "blocking": 2})
+    ev = broken("server@g9")
+    ev["gaps"].append({"task": "hud", "kind": "not done", "detail": "state: cancelled"})
+    L.after_evaluate(s, ev)
+    assert s.phase == L.STOPPED
+
+
+def test_a_human_drops_an_earlier_rounds_test_and_the_loop_evaluates_again():
+    s = state(phase=L.STOPPED, accepted=[
+        {"key": "server", "goal": "g9", "acceptance": {"scenario": "s", "code": "c"}},
+        {"key": "engine", "goal": "g9", "acceptance": {"scenario": "s", "code": "e"}}])
+    L.drop_test(s, "server@g9", "registers a 2-letter name")
+    assert [a["key"] for a in s.accepted] == ["engine"]
+    assert s.dropped == [{"test": "server@g9", "why": "registers a 2-letter name", "round": 1}]
+    assert s.phase == L.EVALUATE
+    s.phase = L.PAUSED
+    with pytest.raises(L.LoopError, match=r"engine@g9"):
+        L.drop_test(s, "nope@g9")
+    with pytest.raises(L.LoopError, match="fixed in p.json"):
+        L.drop_test(s, "hud")  # the current plan's test: fix the plan instead
+    with pytest.raises(L.LoopError, match="paused or stopped"):
+        L.drop_test(state(phase=L.RUN), "engine@g9")
+
+
+def test_seam_loop_drop_test_reopens_a_stopped_loop(tmp_path, fake_steps, capsys):
+    base = ["loop", "--repo", str(tmp_path), "--state-dir", str(tmp_path / "s")]
+    s = L.LoopState(plan=EXAMPLES_PLAN, goal="g", budget_usd=3, phase=L.STOPPED,
+                    reason="no progress", settings={"name": "g"},
+                    accepted=[{"key": "server", "goal": "g9",
+                               "acceptance": {"scenario": "s", "code": "c"}}])
+    (tmp_path / "s").mkdir()
+    s.save(tmp_path / "s" / "loop.json")
+    fake_steps.evals = [ev(0)]
+    assert cli.main([*base, "--drop-test", "server@g9", "--why", "bad test"]) == 0
+    out = capsys.readouterr().out
+    assert "dropped acceptance test server@g9" in out and "done: complete" in out
+    assert "dropped test server@g9 (round 1): bad test" in out

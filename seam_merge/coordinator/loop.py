@@ -16,6 +16,9 @@ What keeps it safe and bounded (invariants 9 and 11, the budget cap):
 - an escalated task PAUSES the loop for a human ruling; the loop never resolves one;
 - by default every revised plan waits for the human's approval (`approve`); with
   `auto` it does not, which is opt-in and labelled unmeasured (CLAUDE.md milestone);
+- an acceptance test that has never passed, even after a revision aimed at it merged,
+  PAUSES the loop: the test may be the thing that is wrong, which only a human can
+  tell (`drop_test` is that ruling);
 - it stops when the plan is complete (and no milestone is left to grow into), when
   the budget (runs + planning) is spent, after `max_rounds` fix revisions within one
   milestone, once the lead has chosen `grow` milestones, or when a revision made no
@@ -77,6 +80,7 @@ class LoopState:
     milestones_done: list[str] = field(default_factory=list)
     pending_milestone: str = ""  # the milestone `pending` was drafted for
     pending_grown: bool = False  # ... and whether the lead chose it
+    dropped: list[dict] = field(default_factory=list)  # carried tests a human dropped
 
     def save(self, path: Path) -> None:
         tmp = path.with_name(f".{path.name}.tmp")
@@ -138,7 +142,20 @@ def after_evaluate(state: LoopState, evaluation: dict) -> None:
         return
     previous = [h for h in state.history[:-1] if not h["complete"]
                 and h.get("milestone", "") == state.milestone]
-    if previous and len(blocking) >= previous[-1]["blocking"]:
+    suspect = [g["task"] for g in blocking
+               if g["kind"] == "broken" and not ever_passed(state, g["task"])]
+    if previous and len(blocking) >= previous[-1]["blocking"] and suspect \
+            and len(suspect) == len(blocking):
+        # Every gap left is a test that has never passed, even after a revision aimed
+        # at it merged: the test may be what is wrong (the racing loop's r9 test
+        # registered a 2-letter name the code rightly refuses). Only a human can tell.
+        state.phase, state.reason = PAUSED, (
+            f"acceptance test(s) {suspect} never passed, even after a revision aimed at "
+            "them merged: the test itself may be wrong. Check it; if it is, drop it "
+            "(`seam loop --drop-test <name>`, for an earlier round's test) or fix it in "
+            f"{state.plan}; if the code is wrong, fix the code. Then continue the loop")
+        state.history[-1]["resume"] = EVALUATE
+    elif previous and len(blocking) >= previous[-1]["blocking"]:
         state.phase, state.reason = STOPPED, (
             f"no progress: {len(blocking)} blocking gap(s), {previous[-1]['blocking']} "
             "before the last revision. Look at the evaluation, fix the plan or the "
@@ -271,6 +288,36 @@ def resume(state: LoopState) -> None:
     if again:
         state.history.pop()  # that evaluation is superseded by the next one
     state.phase, state.reason = again or RUN, ""
+
+
+def ever_passed(state: LoopState, task: str) -> bool:
+    """Whether an acceptance test has passed in any evaluation: `key@goal` (an earlier
+    round's test, carried) or `key` (the current plan's)."""
+    key, _, goal = task.partition("@")
+    goal = goal or state.goal
+    return any(task in h.get("passed", []) or (h.get("goal") == goal and key in h.get("passed", []))
+               for h in state.history)
+
+
+def drop_test(state: LoopState, name: str, why: str = "") -> None:
+    """A human rules that an earlier round's acceptance test (`key@goal`) is wrong: it
+    is no longer run, it is recorded in `dropped`, and the loop evaluates again. The
+    loop never drops a test by itself. The current plan's tests are fixed in the plan
+    file instead."""
+    if state.phase not in WAITING + (STOPPED,):
+        raise LoopError(f"the loop is {state.phase!r}: drop a test while it is paused or "
+                        "stopped")
+    key, _, goal = name.partition("@")
+    found = [a for a in state.accepted if a["key"] == key and a["goal"] == goal]
+    if not goal or not found:
+        carried = [f"{a['key']}@{a['goal']}" for a in state.accepted if a["goal"] != state.goal]
+        raise LoopError(f"no earlier round's test {name!r}: name one of {carried} (a test "
+                        f"of the current plan is fixed in {state.plan})")
+    state.accepted = [a for a in state.accepted if a not in found]
+    state.dropped.append({"test": name, "why": why, "round": state.round})
+    if state.history and state.history[-1].get("resume"):
+        state.history.pop()  # that evaluation counted the dropped test
+    state.phase, state.reason = EVALUATE, ""
 
 
 def stop(state: LoopState, why: str = "stopped by the human") -> None:

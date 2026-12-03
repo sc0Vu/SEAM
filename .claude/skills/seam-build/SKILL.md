@@ -82,6 +82,7 @@ seam loop --repo <clone> --status
 | `approve` | Show the user the pending plan (path in the reason). After they approve or edit it: `seam loop --repo <clone> --approve` |
 | `paused` (escalation) | `seam status`, `seam inspect --task N`; explain; the user rules; then `seam loop --repo <clone>` |
 | `paused` (acceptance test could not run) | Fix that test in the plan file it names, then `seam loop --repo <clone>` |
+| `paused` (test(s) "never passed") | Read the named test against the code and explain to the user which looks wrong. Only on their ruling: `seam loop --repo <clone> --drop-test key@goal --why "<why>"`, or fix the code |
 | `done` | Complete. To build more, add a `## milestone` to the roadmap and run `seam loop --repo <clone>` again |
 | `stopped` | Read the reason (budget, round cap, no progress, grow cap) and tell the user. A new loop needs `--plan` |
 

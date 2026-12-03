@@ -565,6 +565,9 @@ def _loop_status(state: loop_.LoopState) -> None:
               f"{state.milestones_done or 'none'}"
               + (f"; roadmap {state.roadmap}" if state.roadmap else "")
               + (f"; lead-chosen {state.grown}/{state.grow}" if state.grow else ""))
+    for d in state.dropped:
+        print(f"  dropped test {d['test']} (round {d['round']})"
+              + (f": {d['why']}" if d.get("why") else ""))
     for h in state.history:
         result = "complete" if h["complete"] else f"{h['blocking']} blocking gap(s)"
         where = f" [{h['milestone']}]" if h.get("milestone") else ""
@@ -631,7 +634,12 @@ def cmd_loop(args: argparse.Namespace) -> None:
             if args.auto:
                 raise loop_.LoopError("--auto is set when a loop starts, not when it continues")
             _loop_growth(state, args)
-            if args.approve:
+            if args.drop_test:
+                loop_.drop_test(state, args.drop_test, args.why or "")
+                print(f"dropped acceptance test {args.drop_test}: evaluating again")
+            if args.drop_test:
+                pass  # evaluates next
+            elif args.approve:
                 loop_.approve(state)
             elif state.phase == loop_.PAUSED:
                 left = [t.id for t in CliSteps(args.repo, args.state_dir)._goal_tasks(state.goal)
@@ -1228,6 +1236,10 @@ def parser() -> argparse.ArgumentParser:
     lp.add_argument("--vision", help="what the product is for, for --grow (default: the "
                     "roadmap's text before its first milestone, else the plan's spec)")
     lp.add_argument("--approve", action="store_true", help="accept the pending revised plan")
+    lp.add_argument("--drop-test", metavar="KEY@GOAL",
+                    help="your ruling that an earlier round's acceptance test is wrong: stop "
+                         "running it and evaluate again (works on a paused or stopped loop)")
+    lp.add_argument("--why", help="with --drop-test: why (recorded)")
     lp.add_argument("--stop", action="store_true", help="end the loop")
     lp.add_argument("--status", action="store_true", help="show the loop and exit")
     lp.add_argument("--workers", type=int, default=2)

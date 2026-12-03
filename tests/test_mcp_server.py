@@ -583,3 +583,13 @@ def test_loop_status_shows_the_servers_roadmap_for_editing(cfg, fake_jobs):
     s.roadmap = "/elsewhere/road.md"
     s.save(cfg.state_dir / "loop.json")
     assert "== roadmap ==" not in call(cfg, "loop")[0]
+
+
+def test_loop_continue_can_drop_an_earlier_rounds_test(cfg, fake_jobs):
+    text, failed = call(cfg, "loop", action="continue", drop_test="server@g9", notes="bad")
+    assert not failed, text
+    argv = fake_jobs[-1]
+    assert argv[argv.index("--drop-test") + 1] == "server@g9"
+    assert argv[argv.index("--why") + 1] == "bad"
+    assert call(cfg, "loop", action="approve", drop_test="server@g9")[1]  # continue only
+    assert call(cfg, "loop", action="continue", drop_test="--stop")[1]  # key@goal only

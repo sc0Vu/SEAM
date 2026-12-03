@@ -477,6 +477,13 @@ def loop(cfg: Config, args: dict) -> str:
         raise ToolError(f"the state dir is busy ({writer}); try again when it is free")
     argv = ["loop", "--state-dir", str(cfg.state_dir), "--repo", str(repo), *cfg.sandbox_args(),
             *_loop_growth_args(cfg, args)]
+    drop = args.get("drop_test")
+    if drop is not None:
+        if action != "continue" or not isinstance(drop, str) or not re.fullmatch(
+                r"[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+", drop):
+            raise ToolError("drop_test goes with action=continue and names an earlier "
+                            "round's test as key@goal")
+        argv += ["--drop-test", drop, "--why", _notes(args)]
     if action == "approve":
         argv.append("--approve")
     job = _start_job(cfg, "loop", argv, f"loop {action}")
@@ -799,7 +806,11 @@ TOOLS = [
          "continue/approve may replace the roadmap or raise grow.",
          {"properties": {**REPO, "action": {"type": "string",
                                             "enum": ["status", "continue", "approve", "stop"]},
-                         **GROWTH}},
+                         **GROWTH,
+                         "drop_test": {"type": "string", "description": "with continue: your "
+                                       "ruling that an earlier round's acceptance test "
+                                       "(key@goal) is wrong; it stops running"},
+                         "notes": {"type": "string", "description": "with drop_test: why"}}},
          loop),
     Tool("amend", "Change direction: replace goal `from_goal` with a saved plan. "
          "Cancels the old goal's unstarted tasks (and, with cancel_in_flight, its started "

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **The loop pauses on a test that may be wrong** instead of stopping "no progress":
+  when every gap left is an acceptance test that has never passed, even after a
+  revision aimed at it merged, it names the tests and waits. `seam loop --drop-test
+  key@goal --why "…"` (MCP `loop` `drop_test`, a button in seam-ui's loop panel) is
+  your ruling that one is wrong: it stops running and the loop re-checks; it also
+  reopens a stopped loop. Found in a real loop whose round-9 test registered a name
+  the code rightly refuses.
 - **seam-ui notifies on task and loop changes**, not only on jobs: a task that
   escalates (click opens it), tasks that merge, and a build loop that starts waiting
   for approval, pauses, finishes or stops. Checked every 15 s while the page is open;

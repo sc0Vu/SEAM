@@ -1431,7 +1431,8 @@ plan_k ─▶ run ─▶ escalation? ─yes─▶ PAUSE for a human ruling (§3)
   unattended; that warns at launch, and it is the least measured mode of all.
 - **Stop.** Plan complete (the evaluator finds no gap with evidence, twice in a
   row) and nothing left to grow into; total loop budget spent; round cap (default
-  5 fix revisions, counted per milestone); the `--grow` cap; churn (the same gap
+  5 fix revisions, counted per milestone); the `--grow` cap; a suspect test (below,
+  a pause, not a stop); churn (the same gap
   reappears after the task meant to fix it merged, or the same task escalates in two
   rounds); or an escalation (pause, not stop). Every stop names its reason and the
   next step.
@@ -1465,7 +1466,17 @@ chained onto it as a fix revision's is, so the prompt does not grow with every
 milestone and only the current one reads as next. The no-progress check and the round cap look only at the current
 milestone's rounds. `--roadmap`, `--grow` and `--vision` may also be given when
 continuing a loop (`--auto` may not: it is fixed at start). They are saved even when the continue
-does nothing else (a loop paused on open escalations). A run step whose goal is
+does nothing else (a loop paused on open escalations). *Suspect tests* (2026-12-04):
+when a revision made no progress and every blocking gap left is a `broken` test that
+has never passed in any evaluation, the loop pauses instead of stopping, naming the
+tests: a test that cannot pass even after a revision aimed at it merged may be what
+is wrong. In the racing loop, round 9's test registered a 2-letter name that the code
+rightly refuses, so it timed out every round, while the fix task's own test passed.
+Only a human can tell which is wrong. `seam loop --drop-test key@goal [--why]` is that
+ruling for an earlier round's test: the test is no longer run, it is listed under
+`dropped`, and the loop evaluates again (it also reopens a stopped loop). A current
+plan's test is fixed in the plan file. The loop never drops a test by itself. A test
+that once passed and now fails is a regression and still stops the loop. A run step whose goal is
 loaded with every task merged or cancelled (a human cancelled the last unfinished
 ones) runs nothing and goes to evaluation, where the cancelled work is `not done`
 and the revision re-plans it; `seam run` itself would refuse with "no unfinished

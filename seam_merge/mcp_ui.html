@@ -807,8 +807,24 @@ function loopPanel(text, extra) {
       onclick: () => { select("show_plan", { name: plan }); openPlan(plan); } }),
       el("button", { className: "primary", textContent: "Approve and continue", onclick: act("approve") }));
   }
+  // A test that never passed may itself be wrong: one button per test to drop it
+  // (your ruling), which re-checks without it. Continuing instead re-checks as is.
+  const suspect = /acceptance test\(s\) \[(.*?)\] never passed/.exec(text);
+  for (const name of suspect ? suspect[1].split(", ").map((n) => n.replace(/'/g, "")) : []) {
+    row.append(el("button", { className: "secondary", textContent: `Drop test ${name}…`,
+      onclick: async () => {
+        const why = prompt(`Drop the acceptance test ${name}? It stops running in this loop. Why is it wrong?`);
+        if (why === null) return;
+        const res = await call("loop", { action: "continue", drop_test: name, notes: why || "dropped" });
+        const job = /started job (\S+?):/.exec(res.text);
+        if (job) watchJob(job[1]); else show("loop", { action: "continue" }, res);
+      } }));
+  }
   if (phase === "paused") row.append(el("button", { className: "primary",
-    textContent: "Continue (after ruling on escalations)", onclick: act("continue") }));
+    textContent: suspect ? "Continue (after fixing the code or the test)"
+                         : "Continue (after ruling on escalations)", onclick: act("continue") }));
+  if (phase === "stopped" && /no progress/.test(text)) row.append(el("span", { className: "hint",
+    textContent: " Stopped on a test that may be wrong? Drop it from the loop form (drop_test)." }));
   // A loop in a working phase is either running now or stopped by a failed step,
   // which is saved: continuing retries that step (a running loop refuses a second).
   if (["run", "evaluate", "revise", "grow", "amend"].includes(phase)) row.append(el("button", {
