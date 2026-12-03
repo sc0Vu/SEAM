@@ -893,14 +893,62 @@ function notifyJob(job, state, label, error) {
   const title = `SEAM: ${label || job} ${failed ? "failed" : "finished"}`;
   const body = failed ? (error || state) : (/^loop /.test(label || "")
     ? "the loop stopped: it may be waiting for you (open the loop panel)" : `${job} finished`);
-  const open = () => { window.focus(); watchJob(job); };
-  const toast = el("div", { className: "toast" + (failed ? " bad" : ""), onclick: () => { open(); toast.remove(); } },
+  notify(title, body, () => watchJob(job), { bad: failed, tag: job });
+}
+
+// One notice: a toast in the page and, if allowed, a desktop notification. Clicking
+// either focuses the page and opens what it is about.
+function notify(title, body, open, { bad = false, tag } = {}) {
+  const go = () => { window.focus(); open(); };
+  const toast = el("div", { className: "toast" + (bad ? " bad" : ""), onclick: () => { go(); toast.remove(); } },
     [el("b", { textContent: title }), el("span", { textContent: body })]);
   $("toasts").append(toast);
   setTimeout(() => toast.remove(), 30000);
   if ("Notification" in window && Notification.permission === "granted") {
-    try { const n = new Notification(title, { body, tag: job }); n.onclick = () => { open(); n.close(); }; }
+    try { const n = new Notification(title, { body, tag }); n.onclick = () => { go(); n.close(); }; }
     catch { /* some browsers only allow notifications from a service worker */ }
+  }
+}
+
+// Task and loop changes, checked with the jobs: a task that escalates (it waits for
+// a human), tasks that merge, and a loop that starts waiting or ends. The first
+// check only records where things stand, so nothing already so is announced.
+let taskStates = null, loopPhase;
+async function checkTasks() {
+  if (TOOLS.status) {
+    const res = await api("/api/call", { name: "status", arguments: {} }).catch(() => null);
+    if (res && !res.isError) {
+      const now = {}, what = {};
+      for (const m of res.text.matchAll(/^task +(\d+) +(\w+) +att=\d+ +(.*?)(?: {2}|$)/gm)) {
+        now[m[1]] = m[2]; what[m[1]] = m[3].trim();
+      }
+      if (taskStates) {
+        const merged = [];
+        for (const [id, state] of Object.entries(now)) {
+          if (state === taskStates[id]) continue;
+          if (state === "needs_human") {
+            notify(`SEAM: task ${id} needs your ruling`, what[id] || "escalated",
+                   () => select("inspect", { task: Number(id) }).fire(), { bad: true, tag: `task-${id}` });
+          } else if (state === "merged") merged.push(id);
+        }
+        if (merged.length) notify(`SEAM: task${merged.length > 1 ? "s" : ""} ${merged.join(", ")} merged`,
+          merged.length === 1 ? what[merged[0]] || "" : "reviewed, tested and merged",
+          () => select("status"), { tag: "merged" });
+      }
+      taskStates = now;
+    }
+  }
+  if (TOOLS.loop) {
+    const res = await api("/api/call", { name: "loop", arguments: {} }).catch(() => null);
+    const m = res && !res.isError ? /^loop: round (\d+), (\w+)(?:: (.*))?/m.exec(res.text) : null;
+    const phase = m ? m[2] : null;
+    const says = { approve: "waits for your approval of the next plan", paused: "is paused",
+                   done: "is done: everything planned is built and tested", stopped: "has stopped" };
+    if (loopPhase !== undefined && phase !== loopPhase && says[phase]) {
+      notify(`SEAM: the build loop ${says[phase]}`, (m[3] || `round ${m[1]}`).slice(0, 200),
+             () => select("loop"), { bad: phase === "stopped" || phase === "paused", tag: "loop" });
+    }
+    loopPhase = phase;
   }
 }
 
@@ -965,6 +1013,7 @@ function toastNote(text) {
     if (TOOLS.environment) showEnv();
     setupNotify();
     checkJobs(); setInterval(checkJobs, NOTIFY_MS);
+    checkTasks(); setInterval(checkTasks, NOTIFY_MS);
   } catch (e) {
     $("meta").textContent = "disconnected";
     $("fatal").append(el("div", { className: "banner err", textContent: String(e.message || e) }));

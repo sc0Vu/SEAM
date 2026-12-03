@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **seam-ui notifies on task and loop changes**, not only on jobs: a task that
+  escalates (click opens it), tasks that merge, and a build loop that starts waiting
+  for approval, pauses, finishes or stops. Checked every 15 s while the page is open;
+  what was already so when the page opened is not announced.
 - **seam-ui views have URLs**: the address names the open view and its key field
   (`#token=…&view=inspect&task=32`), so reload, Back and bookmarks return there. A
   link runs only read-only views; tools that spend or rule only get their form filled.

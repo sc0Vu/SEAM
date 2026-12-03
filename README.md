@@ -286,7 +286,8 @@ editor (show a plan, edit it by hand or have Claude revise it in place, validate
 save, then run it), a decisions form (answer what `clarify` asked, then draft a plan
 from the answers), ruling buttons on
 `inspect`, job logs and worker transcripts that stream live (WebSocket), a toast and
-a desktop notification (after "Notify me") when a job finishes or fails, a loop panel,
+a desktop notification (after "Notify me") when a job finishes or fails, a task
+escalates or merges, or the build loop starts waiting for you or ends, a loop panel,
 auto-refreshing `status`, a call history, and a setup bar
 (seam, Claude Code and Python versions, the sandbox and whether it is up, which
 credential is set; anything missing, and unsafe-host mode, in red). It asks before any

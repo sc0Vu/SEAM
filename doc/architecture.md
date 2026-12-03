@@ -1175,7 +1175,11 @@ words, a glossary, and the next action read from `loop`, `status` and `list_jobs
 (a task in `needs_human` first, then a running job, then the loop's phase). It calls
 nothing the forms do not, and starts nothing by itself. Each view has a URL in the
 fragment (`view`, plus `task`, `name`, `job` or `plan`); opening one runs only a
-read-only view, and `action` is never a link key, so no link can start a job. Unlike `seam-mcp` it opens a port, so:
+read-only view, and `action` is never a link key, so no link can start a job.
+Notices (a toast, and a desktop notification once allowed) come from the same reads
+every 15 s: a job that ends, a task that turns `needs_human` or `merged`, and a loop
+phase that turns `approve`, `paused`, `done` or `stopped`. The first read of a page
+is only a baseline. Unlike `seam-mcp` it opens a port, so:
 it binds 127.0.0.1 only; each API call must carry a random per-launch token in an
 `X-Seam-Token` header (a cross-site page cannot set it without a CORS preflight the
 page never grants); and the Host header must name the loopback address, which blocks
